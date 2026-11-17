@@ -8,7 +8,9 @@
 //
 //  Look: the 0BIDII design language (same palette, Barlow type, dial style as
 //  the 0BIDII car app). Tach | big speed + temp bar + gear + 0BIDII Link's fuel
-//  gauge + mode | speedo, coolant °C and odometer along the bottom, telltale tags under the line.
+//  gauge + mode | speedo with ONE info module in its center: real warning-light icons
+//  + message, cycling through everything that's on (heading when all is well).
+//  Coolant °C and odometer along the bottom.
 //  Each dial has a violet SWEEP that fills to the value: that's a hollow cylinder
 //  prim with its path cut opened up to the value, so it moves smoothly.
 // =====================================================================
@@ -60,8 +62,8 @@ list LAYOUT = [
     "f2", 391.5, 325.1, 22.0, 44.0, "dh_digits", 8, 2,
     "f3", 405.5, 325.1, 22.0, 44.0, "dh_digits", 8, 2,
     "f4", 420.5, 325.1, 22.0, 44.0, "dh_digits", 8, 2,
-    "mode", 512.0, 383.0, 96.0, 24.0, "dh_labels", 4, 8,
-    "region", 512.0, 452.0, 22.0, 22.0, "", 1, 1,
+    "mode", 512.0, 395.0, 96.0, 24.0, "dh_labels", 4, 8,
+    "region", 512.0, 488.0, 22.0, 22.0, "", 1, 1,
     "narrow", 200.0, 154.0, 52.0, 52.0, "dh_arrows", 4, 4,
     "n1", 173.0, 205.0, 28.0, 56.0, "dh_digits", 8, 2,
     "n2", 191.0, 205.0, 28.0, 56.0, "dh_digits", 8, 2,
@@ -73,35 +75,27 @@ list LAYOUT = [
     "c3", 200.0, 311.0, 22.0, 44.0, "dh_digits", 8, 2,
     "c4", 214.0, 311.0, 22.0, 44.0, "dh_digits", 8, 2,
     "c5", 228.0, 311.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "msg", 824.0, 160.0, 232.0, 29.0, "dh_msgs", 2, 8,
-    "hcard", 824.0, 203.0, 46.0, 46.0, "dh_card", 4, 4,
-    "h1", 803.0, 244.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "h2", 817.0, 244.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "h3", 831.0, 244.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "h4", 845.0, 244.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "wicon", 824.0, 178.0, 68.0, 68.0, "dh_icons", 4, 4,
+    "msg", 824.0, 236.0, 232.0, 29.0, "dh_msgs", 2, 16,
+    "hcard", 824.0, 190.0, 46.0, 46.0, "dh_card", 4, 4,
+    "h1", 803.0, 236.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "h2", 817.0, 236.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "h3", 831.0, 236.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "h4", 845.0, 236.0, 22.0, 44.0, "dh_digits", 8, 2,
     "d1", 818.0, 312.0, 22.0, 44.0, "dh_digits", 8, 2,
     "d2", 832.0, 312.0, 22.0, 44.0, "dh_digits", 8, 2,
     "d3", 846.0, 312.0, 22.0, 44.0, "dh_digits", 8, 2,
     "d4", 860.0, 312.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "e1", 34.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "e2", 48.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "e3", 62.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "t1", 862.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "t2", 876.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "t3", 890.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "t4", 904.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "t5", 918.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "t6", 932.0, 428.0, 22.0, 44.0, "dh_digits", 8, 2,
-    "tunit", 972.0, 428.0, 88.0, 22.0, "dh_labels", 4, 8,
-    "tl1", 60.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl2", 172.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl3", 284.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl4", 396.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl5", 508.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl6", 620.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl7", 732.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl8", 844.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8,
-    "tl9", 956.0, 487.0, 104.0, 26.0, "dh_tell", 4, 8
+    "e1", 34.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "e2", 48.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "e3", 62.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "t1", 862.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "t2", 876.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "t3", 890.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "t4", 904.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "t5", 918.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "t6", 932.0, 466.0, 22.0, 44.0, "dh_digits", 8, 2,
+    "tunit", 972.0, 466.0, 88.0, 22.0, "dh_labels", 4, 8
 ];
 integer LAYOUT_STRIDE = 8;
 
@@ -115,8 +109,13 @@ float SWEEP_ALPHA_DARK = 0.6;   // 0BIDII --sweep-op
 float SWEEP_ALPHA_LIGHT = 0.55;
 integer CODE_INK = 0; integer CODE_AMBER = 1; integer CODE_RED = 2; integer CODE_DIM = 3;
 integer CODE_VIOLET = 4; integer CODE_GREEN = 5; integer CODE_FAINT = 6; integer CODE_CAR = 7;
-// message sprite → color (matches dh_msgs order)
+// message sprite → color (matches dh_msgs order; only the sim messages use it)
 list MSG_COL = [0, 1, 2, 1, 5, 3, 0, 1, 2, 2, 2, 1, 2, 1, 2, 1];
+// sim messages that take over the info module while they last (border, waypoint, collision, pothole…)
+list TRANSIENT      = [1, 2, 4, 5, 6, 12, 13];
+list TRANSIENT_ICON = [11, 11, 0, 0, 0, 8, 13];   // dh_icons: 11 border, 8 collision, 13 pothole
+integer ICON_LAG = 12; integer MSG_LAG = 3;
+float   ROTATE_SECS = 2.5;                         // how long each warning stays up
 
 // ---------- LINK MESSAGE CHANNELS ----------
 integer LM_STATE = 100;   // Engine -> Display : state string
@@ -133,6 +132,8 @@ integer sport = FALSE;
 integer light = FALSE;
 float  scale = 1.0;
 integer lastMinute = -1;
+integer rotIdx = 0;       // which warning the info module is showing
+float   rotAt = 0.0;
 float  lastL = -999.0;
 float  lastR = -999.0;
 
@@ -267,7 +268,7 @@ integer checkTextures()
 {
     // the two _light panels are optional: without them the light theme keeps the dark panel
     list need = [TEX_PANEL_MPH, TEX_PANEL_KMH, TEX_NEEDLE, "dh_digits", "dh_bigdigits", "dh_labels", "dh_gears",
-                 "dh_card", "dh_arrows", "dh_msgs", "dh_hbar", "dh_tell", "dh_fuelsegs"];
+                 "dh_card", "dh_arrows", "dh_msgs", "dh_hbar", "dh_icons", "dh_fuelsegs"];
     integer ok = TRUE; integer i;
     for (i = 0; i < llGetListLength(need); ++i)
     {
@@ -417,6 +418,65 @@ list distParts(float m)   // -> [digits, label idx]
 }
 
 // =====================================================================
+//  SPEEDO INFO MODULE: warning icon + message, or the heading
+// =====================================================================
+// telltale (Engine sprite number = icon number) + its color → message
+integer warnMsg(integer sp, integer col, float fuel)
+{
+    integer red = (col == CODE_RED);
+    if (sp == 1) { if (fuel <= 0.0002) return 8; if (red) return 23; return 7; }   // out of fuel / very low / low
+    if (sp == 2) { if (red) return 22; return 15; }                                // oil change overdue / due
+    if (sp == 3) return 10;                                                        // oil pressure low
+    if (sp == 4) { if (red) return 9; return 20; }                                 // overheating / engine cold
+    if (sp == 5) { if (red) return 21; return 11; }                                // flat tire / check tire pressure
+    if (sp == 6) return 16;                                                        // brakes worn
+    if (sp == 7) return 17;                                                        // check engine
+    if (sp == 8) return 18;                                                        // body damage
+    if (sp == 9) { if (red) return 24; return 14; }                                // engine failure / limp mode
+    return 19;                                                                     // engine off
+}
+showWarning(integer icon, integer m, integer col)
+{
+    setCell("hcard", 8); setDigits("h", 4, "");                                    // hide the heading
+    setCell("wicon", icon); setTint("wicon", col);
+    setCell("msg", m); setTint("msg", col);
+}
+showHeading(float hdg)
+{
+    setCell("wicon", 0); setCell("msg", 0);
+    setCell("hcard", ((integer)((hdg + 22.5) / 45.0)) % 8); setTint("hcard", CODE_INK);
+    setDigits("h", 4, pad3((integer)llRound(hdg) % 360) + "°");
+    tintDigits("h", 4, CODE_DIM);
+}
+// One module for every warning light. A sim message (border, collision…) takes over while it
+// lasts; otherwise cycle through what's on, reds first, every ROTATE_SECS; nothing on → heading.
+infoModule(string tells, integer msg, float fuel, float hdg)
+{
+    integer t = llListFindList(TRANSIENT, [msg]);
+    if (t >= 0) { showWarning(llList2Integer(TRANSIENT_ICON, t), msg, llList2Integer(MSG_COL, msg)); return; }
+    list tl = llParseString2List(tells, [","], []);
+    list items = [];                       // [icon, msg, color] ...
+    integer pass; integer i;
+    for (pass = 0; pass < 3; ++pass)       // 0 red, 1 amber, 2 everything else
+        for (i = 0; i < 9; ++i)
+        {
+            list sc = llParseString2List(llList2String(tl, i), ["/"], []);
+            integer sp = llList2Integer(sc, 0); integer col = llList2Integer(sc, 1);
+            if (sp > 0 && col != 0)
+            {
+                integer p = 2; if (col == CODE_RED) p = 0; else if (col == CODE_AMBER) p = 1;
+                if (p == pass) items += [sp, warnMsg(sp, col, fuel), col];
+            }
+        }
+    if (msg == MSG_LAG) items += [ICON_LAG, MSG_LAG, CODE_AMBER];
+    integer n = llGetListLength(items) / 3;
+    if (n == 0) { rotIdx = 0; showHeading(hdg); return; }
+    if (llGetTime() - rotAt >= ROTATE_SECS) { rotIdx++; rotAt = llGetTime(); }
+    rotIdx = rotIdx % n;
+    showWarning(llList2Integer(items, rotIdx * 3), llList2Integer(items, rotIdx * 3 + 1), llList2Integer(items, rotIdx * 3 + 2));
+}
+
+// =====================================================================
 //  RENDER one state string from the Engine.
 //  Fields (| separated):
 //   0 mps  1 rpmFrac  2 gearIdx  3 hdg  4 arrowIdx  5 navMeters(-1 none,-2 arrived)
@@ -488,10 +548,6 @@ render(string st)
         lastMinute = minute;
     }
 
-    // heading: big cardinal, small dim degrees
-    setCell("hcard", ((integer)((hdg + 22.5) / 45.0)) % 8); setTint("hcard", CODE_INK);
-    setDigits("h", 4, pad3((integer)llRound(hdg) % 360) + "°");
-    tintDigits("h", 4, CODE_DIM);
 
     // nav (tach center)
     setCell("narrow", arrow); setTint("narrow", CODE_INK);
@@ -500,21 +556,8 @@ render(string st)
     else { list dp = distParts(navM); setDigits("n", 4, llList2String(dp, 0)); setCell("nunit", llList2Integer(dp, 1)); setTint("nunit", CODE_DIM); }
     tintDigits("n", 4, CODE_INK);
 
-    // message (speedo center), colored per message
-    setCell("msg", msg); setTint("msg", llList2Integer(MSG_COL, msg));
-
-    // telltale tags (bottom strip)
-    list tl = llParseString2List(tells, [","], []);
-    integer i;
-    for (i = 0; i < 9; ++i)
-    {
-        list sc = llParseString2List(llList2String(tl, i), ["/"], []);
-        integer sprite = llList2Integer(sc, 0);
-        integer col = llList2Integer(sc, 1);
-        if (col == 0) sprite = 0;
-        setCell("tl" + (string)(i + 1), sprite);
-        if (sprite) setTint("tl" + (string)(i + 1), col);
-    }
+    // speedo center: warnings (icons + message, cycling) or the heading
+    infoModule(tells, msg, fuel, hdg);
 
     // coolant: bar (40°C empty .. 130°C full) + digits bottom-left
     integer cl = (integer)((tempC - 40.0) / 90.0 * 31.0 + 0.5);

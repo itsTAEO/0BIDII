@@ -303,7 +303,7 @@ help()
         + c + "refuel 20 | tank 60             add liters / set tank size\n"
         + c + "log | logurl https://... | logurl off\n"
         + c + "newcar                          wipe this car's record\n"
-        + "Touch: mph label=units, arrow=waypoint, mode label=normal/sport, panel=help, tags/odometer=status");
+        + "Touch: mph label=units, arrow=waypoint, mode label=normal/sport, panel=help, warning/odometer=status");
 }
 
 // =====================================================================
@@ -511,23 +511,26 @@ update()
     }
 
     // ---- message priority ----
+    // The HUD's speedo info module shows the car's warning lights itself (from the telltales,
+    // cycling). This message is for the sim events, so those come first: a collision or a
+    // region border must get through even while a warning light is on.
     integer msg = MSG_NONE;
     float fuelFrac = 0.0; if (seated) fuelFrac = G(I_FUEL) / G(I_TANK);
-    if (seated && !engineOn && G(I_FUEL) <= 0.01) msg = MSG_NO_FUEL;
-    else if (seated && G(I_TEMP) > 115.0)      msg = MSG_OVERHEAT;
-    else if (seated && G(I_OILLVL) < 0.25)     msg = MSG_OIL_PRESS;
-    else if (seated && limitKmh > 0)           msg = MSG_LIMP;
-    else if (clock < hitUntil)                 msg = MSG_HIT;
+    if (clock < hitUntil)                      msg = MSG_HIT;
     else if (clock < potUntil)                 msg = MSG_POTHOLE;
     else if (border == 2)                      msg = MSG_BORDER_NOW;
     else if (border == 1)                      msg = MSG_BORDER;
+    else if (arrived)                          msg = MSG_ARRIVED;
+    else if (haveWP && clock - wpSetAt < 3.0)  msg = MSG_WP_SET;
+    else if (dil < LAG_DILATION)               msg = MSG_LAG;
+    else if (seated && !engineOn && G(I_FUEL) <= 0.01) msg = MSG_NO_FUEL;
+    else if (seated && G(I_TEMP) > 115.0)      msg = MSG_OVERHEAT;
+    else if (seated && G(I_OILLVL) < 0.25)     msg = MSG_OIL_PRESS;
+    else if (seated && limitKmh > 0)           msg = MSG_LIMP;
     else if (seated && anyFlat())              msg = MSG_TPMS;
     else if (seated && minPsi() < 28.0)        msg = MSG_TPMS;
     else if (seated && fuelFrac < 0.12)        msg = MSG_LOW_FUEL;
     else if (seated && G(I_OIL) < 0.15)        msg = MSG_SERVICE;
-    else if (dil < LAG_DILATION)               msg = MSG_LAG;
-    else if (arrived)                          msg = MSG_ARRIVED;
-    else if (haveWP && clock - wpSetAt < 3.0)  msg = MSG_WP_SET;
     else if (!seated)                          msg = MSG_NOT_SEATED;
 
     // ---- telltales: 9 slots "sprite/color" ----
@@ -653,7 +656,7 @@ default
         else if (nm == "root")             help();
         else if (nm == "mode")             command("mode");
         else if (first == "n")             { if (haveWP) command("wp clear"); else command("wp"); }
-        else if (llGetSubString(nm, 0, 1) == "tl" || first == "t") status();
+        else if (nm == "wicon" || nm == "msg" || first == "t") status();   // warning module, odometer
     }
 
     listen(integer chan, string name, key id, string m)

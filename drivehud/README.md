@@ -6,7 +6,7 @@ A driver's HUD for SL roleplay sims: a cluster in the 0BIDII design language (wi
 
 ![DriveHUD, dark theme](previews/preview_driving_dark.png)
 
-More in [`previews/`](previews/): warning state, parked, and the light theme.
+More in [`previews/`](previews/): warning state, parked, the light theme, and all the warning symbols.
 
 | File | What it is |
 |---|---|

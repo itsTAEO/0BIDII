@@ -8,13 +8,13 @@ A driver's cluster in the **0BIDII design language**, the same look as the 0BIDI
 
 - **Tach** (left): nav arrow + distance + clock in the center. Past the redline, the pointer and sweep turn red.
 - **Center**: big bold speed, a TEMP bar, the gear, **0BIDII Link's fuel gauge** (10 bars, red reserve block, F, and a % that goes amber when low), and the drive mode (NORMAL / SPORT).
-- **Speedo** (right): message line, heading, and sim dilation in the center. The sweep turns amber or red with speed warnings (limp mode, region border).
-- **Bottom**: coolant °C on the left, odometer on the right, and **telltale tags** under the divider (FUEL, OIL LIFE, OIL PRESS, TEMP, TPMS, BRAKE, CHECK ENG, DAMAGE, LIMP).
+- **Speedo** (right): **one info module** in its center, like a real car's driver display. When warning lights are on, it shows the **real warning-light symbol** with a message under it (fuel pump, maintenance wrench, oil can, coolant thermometer, TPMS, brake, check engine, collision, reduced-power turtle, key), reds first, **switching to the next warning every 2.5 s**. Sim events (collision, pothole, region border, waypoint) take over while they last. With nothing on, it shows the heading. Sim dilation sits below it. The sweep turns amber or red with speed warnings (limp mode, region border).
+- **Bottom**: coolant °C on the left, odometer on the right.
 - **Dark and light themes**, just like 0BIDII: `/7 theme dark|light|auto` (auto follows the sim's sun).
 
 Under it runs a vehicle simulation: fuel, oil, coolant warm-up and overheating, engine health, body damage by zone, tires (wear/pressure/TPMS), brakes, suspension — **per car, saved so it survives relog**. Works in any car by watching your motion; put the **Car Module** in cars you own for real collision events and hard consequences (limp mode / dead engine).
 
-One panel prim with the gauge artwork, plus **57 identical little cubes**. You don't position or name anything by hand — `/7 setup` does it.
+One panel prim with the gauge artwork, plus **49 identical little cubes**. You don't position or name anything by hand — `/7 setup` does it.
 
 Scripts:
 
@@ -40,12 +40,12 @@ Textures: run `python3 drivehud_textures.py textures` (needs Pillow; the Barlow 
 | `dh_gears.png`           | 4×4: P R N D 1 2 3 4 5 6                                |
 | `dh_card.png`            | 4×4: N…NW for the heading                               |
 | `dh_arrows.png`          | 4×4: turn arrows, pin, dot                              |
-| `dh_msgs.png`            | 2×8: center messages (tinted per message)               |
+| `dh_msgs.png`            | 2×16: info-module messages (tinted per warning)         |
 | `dh_hbar.png`            | 2×16: TEMP bar fill, 32 levels                          |
 | `dh_fuelsegs.png`        | 2×16: Link fuel gauge, 0-10 bars lit                    |
-| `dh_tell.png`            | 4×8: telltale tags (tinted by the script)               |
+| `dh_icons.png`           | 4×4: warning-light symbols (tinted amber/red by the script) |
 
-`preview_*.png` are just for you: parked, driving, warning (dark), and driving (light). `layout_lsl.txt` is the LAYOUT list the Display script uses; it's already pasted in.
+`preview_*.png` are just for you: parked, driving, warning (dark), driving (light), and `preview_icons.png` with every warning symbol. `layout_lsl.txt` is the LAYOUT list the Display script uses; it's already pasted in.
 
 ## Step 1 — Upload the textures
 
@@ -60,10 +60,10 @@ Textures: run `python3 drivehud_textures.py textures` (needs Pillow; the Barlow 
 2. **General** tab → name it `DriveHUD`.
 3. Don't bother with size/texture — the script sets all of that.
 
-## Step 3 — Rez 57 cubes
+## Step 3 — Rez 49 cubes
 
 1. Rez another box. Size doesn't matter (script resizes).
-2. Shift-drag it to copy. Repeat until you have **57** cubes. Don't rename them. Clustered near the panel is fine; they just need to be selectable.
+2. Shift-drag it to copy. Repeat until you have **49** cubes. Don't rename them. Clustered near the panel is fine; they just need to be selectable.
    - Fast way: copy once → 2, select both and copy → 4, → 8, → 16, → 32, → 64 (spares are fine — the script hides extras).
 
 Two of the cubes become the violet sweep arcs. The script turns them into hollow cylinders by itself, so there's nothing special to do.
@@ -73,7 +73,7 @@ Two of the cubes become the violet sweep arcs. The script turns them into hollow
 1. Drag-select all the cubes (or shift-click them all).
 2. **Shift-click the panel LAST.** Last-selected = root. This is the one thing you can't get wrong.
 3. **Ctrl+L**. Panel highlights yellow, cubes blue.
-4. Sanity check: with the linkset selected, the edit window says "Objects: 58" (or more with spares).
+4. Sanity check: with the linkset selected, the edit window says "Objects: 50" (or more with spares).
 
 ## Step 5 — Load the panel
 
@@ -82,11 +82,11 @@ Two of the cubes become the violet sweep arcs. The script turns them into hollow
 3. Inventory → **New Script**, name it `DriveHUD_Display`. Open, select all, delete, paste `DriveHUD_Display.lsl`, **Save** → "Compile successful."
 4. Again: **New Script** named `DriveHUD_Engine`, paste `DriveHUD_Engine.lsl`, Save.
 5. Drag BOTH scripts into the panel's Content tab.
-6. You'll see: `DISPLAY: no laid-out prims found. Link 57 cubes to this panel, then type /7 setup` and `DRIVE HUD v0.6 engine online.`
+6. You'll see: `DISPLAY: no laid-out prims found. Link 49 cubes to this panel, then type /7 setup` and `DRIVE HUD v0.6 engine online.`
 
 ## Step 6 — `/7 setup`
 
-Type `/7 setup` in local chat. In about a second every cube snaps into place, gets its texture, and the panel becomes the cluster. You'll get `Layout applied to 57 prims.`
+Type `/7 setup` in local chat. In about a second every cube snaps into place, gets its texture, and the panel becomes the cluster. You'll get `Layout applied to 49 prims.`
 
 If it says you're short on prims: rez more, **unlink** (Ctrl+Shift+L), re-select everything with panel last, relink, `/7 setup` again.
 
@@ -117,14 +117,15 @@ These flags exist because SL's HUD coordinate conventions are annoying and I'd r
 
 ## Step 8 — Test drive
 
-- On foot: gear **P**, tach at 0, "Not in a vehicle", fuel gauge greyed out.
-- Sit in any car: you get `Engine on: <car name> (new car — fresh record). Fuel 50 L, oil 100%, temp 20°C.` Gear **N**, tach at idle with a short violet sweep, the TEMP bar violet (cold), coolant digits bottom-left read 20°C. Watch it climb to ~85-90°C over about 5 minutes; the bar turns green once warm.
+- On foot: gear **P**, tach at 0, "Not in a vehicle" in the speedo, fuel gauge greyed out.
+- Sit in any car: you get `Engine on: <car name> (new car — fresh record). Fuel 50 L, oil 100%, temp 20°C.` Gear **N**, tach at idle with a short violet sweep, the TEMP bar violet (cold) and the speedo showing the coolant symbol with "Engine cold", coolant digits bottom-left read 20°C. Watch it climb to ~85-90°C over about 5 minutes; the bar turns green and the speedo goes back to the heading once warm.
 - Drive: the speed pointer, sweep and big digits move together; the tach "shifts" through 1-6, and past 6.5 the tach pointer and sweep turn red. Clock in the tach center is SL time. The fuel gauge drops a bar at a time (full tank ≈ 6 h of cruising); under 12% the % turns amber. Odometer counts.
-- Hit something at speed: `*CRUNCH* F impact at 42 km/h`, "Collision detected", DAMAGE tag. A hard front hit damages the radiator → temp creeps up under load → overheating → engine health drops → LIMP (the speedo sweep goes amber).
-- Aim at a sim edge: "Region border ahead" / "Region border now" (speedo sweep amber, then red).
+- Hit something at speed: `*CRUNCH* F impact at 42 km/h`, the collision symbol + "Collision detected" in the speedo, then "Body damage" joins the warning rotation. A hard front hit damages the radiator → temp creeps up under load → overheating → engine health drops → LIMP (the speedo sweep goes amber).
+- Aim at a sim edge: the border symbol + "Region border ahead" / "Region border now" (speedo sweep amber, then red).
+- Several warnings at once (say low fuel, overheating and a low tire): the speedo info module steps through them every 2.5 s, reds first.
 - `/7 status` any time for the full report. `/7 page` flips the floating text to the maintenance summary.
 - `/7 theme light`: light panel and colors, like 0BIDII's light mode. `/7 theme auto` follows the sim's sun.
-- Touch: **mph label** = units (swaps the dial art), **arrow** = set/clear waypoint, **mode label** = NORMAL/SPORT, **tags / odometer** = status, **panel** = help.
+- Touch: **mph label** = units (swaps the dial art), **arrow** = set/clear waypoint, **mode label** = NORMAL/SPORT, **warning icon / odometer** = status, **panel** = help.
 
 ## Step 9 — Car Module (cars you own)
 
@@ -202,7 +203,8 @@ Any endpoint that accepts JSON POST works — your own server, a Discord webhook
 
 - **Colors, fonts, positions**: everything lives in `drivehud_textures.py`. The palettes at the top are copied from 0BIDII's `dash.html` (dark + light) and Link's fuel gauge. Edit, rerun `python3 drivehud_textures.py textures`, re-upload only the PNGs that changed, and replace them in the panel's Content tab (same names).
 - **Moving an element**: change its `L(...)` line in the script's LAYOUT section, rerun it, then paste the new `textures/layout_lsl.txt` over the `list LAYOUT = [...]` in `DriveHUD_Display.lsl`. Save, `/7 layout`. The art and the script come from the same numbers, so they stay lined up.
-- **Tint colors in-world** (what the script colors digits, tags and arcs with) are the `DARK` / `LIGHT` lists at the top of the Display script.
+- **Tint colors in-world** (what the script colors digits, warnings and arcs with) are the `DARK` / `LIGHT` lists at the top of the Display script.
+- **Warning rotation speed**: `ROTATE_SECS` at the top of the Display script (default 2.5).
 - **Gear feel**: `GEAR_TOPS` (km/h where each simulated gear tops out), `RPM_IDLE`, `RPM_SHIFT` in the Engine script.
 - **Speedo range** is baked into the panel art (160 mph / 260 km/h). Change the `dial(...)` calls in the Python and the `/ 160.0` / `/ 260.0` in the Display script's `render()` together.
 - Keep every prim ≥ ~22 px in both dimensions; SL clamps prims to 0.01 m minimum and the sprite will distort.
@@ -221,7 +223,7 @@ Channel **-7717444**: HUD broadcasts once a second while moving:
 ## Troubleshooting
 
 - **"Missing texture in panel contents: dh_xxx"** → it's not in the Content tab, or its name is off. Rename in inventory, drag in again.
-- **`/7 theme light` but the panel stays dark** → the two `dh_panel_*_light` textures aren't in the panel. The digits and tags still switch colors; upload those two for the full light look.
+- **`/7 theme light` but the panel stays dark** → the two `dh_panel_*_light` textures aren't in the panel. The digits and warnings still switch colors; upload those two for the full light look.
 - **Digits show but are the wrong glyph / all zeros** → wrong sheet on a prim. `/7 layout` re-applies textures.
 - **Some prims show a blurry grey square** → texture still loading; give it 10 s. If it persists, that texture failed to upload — re-upload.
 - **Violet arcs in the wrong place, or a solid ring/pie instead of an arc** → run `/7 sweeptest` and use the table in Step 7. If you see a filled pie, the cylinder didn't get its hollow; `/7 layout` re-applies it.
@@ -241,4 +243,5 @@ Channel **-7717444**: HUD broadcasts once a second while moving:
 4. Tire-rotation reminder computed from the log
 5. Next-region predictor, route notecards, lap timer
 6. Fuel range under the fuel gauge, like Link's "mi range"
-7. Alphanumeric font sheet to replace the floating region text
+7. A small "2/4" pager under the warning module when several warnings are up
+8. Alphanumeric font sheet to replace the floating region text

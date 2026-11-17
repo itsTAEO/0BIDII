@@ -59,7 +59,7 @@ def fg(x, y): return (FG_CX + (x - 87.75) * FG_K, FG_CY + (y - 18.8) * FG_K)
 FG_SEGS = [(50 + 10.5 * i, 20, 9, 5.6) for i in range(10)]          # x, y, w, h in Link units
 FG_SEG_X0, FG_SEG_X1 = 50, 153.5
 BAR_W = 5.0                              # bar stroke (0BIDII: 8px)
-DIVIDER_Y = 458
+STRIP_Y = 466                            # bottom strip: coolant °C | odometer
 
 DIG_CAP_PX = 17                          # cap height of a 22x44 digit prim
 
@@ -80,24 +80,24 @@ _sx0, _sy = fg(FG_SEG_X0, 22.8); _sx1, _ = fg(FG_SEG_X1, 22.8)
 L("fsegs", (_sx0 + _sx1) / 2, _sy, _sx1 - _sx0, (_sx1 - _sx0) / 8, "dh_fuelsegs", 2, 16)
 _bx, _by = fg(46, 25.6)                 # % text: right edge, baseline
 for i, dx in enumerate((-51, -37, -23, -8)): L(f"f{i+1}", _bx + dx, _by - DIG_CAP_PX / 2, 22, 44, "dh_digits", 8, 2)
-L("mode", 512, 383, 96, 24, "dh_labels", 4, 8)
-L("region", 512, 452, 22, 22, "")
+L("mode", 512, 395, 96, 24, "dh_labels", 4, 8)
+L("region", 512, 488, 22, 22, "")
 # tach interior: nav arrow, distance, unit, clock
 L("narrow", LG[0], 154, 52, 52, "dh_arrows", 4, 4)
 for i, x in enumerate((173, 191, 209, 227)): L(f"n{i+1}", x, 205, 28, 56, "dh_digits", 8, 2)
 L("nunit", LG[0], 236, 88, 22, "dh_labels", 4, 8)
 for i, x in enumerate((172, 186, 200, 214, 228)): L(f"c{i+1}", x, 311, 22, 44, "dh_digits", 8, 2)
-# speedo interior: message, heading, sim dilation
-L("msg", RG[0], 160, 232, 29, "dh_msgs", 2, 8)
-L("hcard", RG[0], 203, 46, 46, "dh_card", 4, 4)
-for i, x in enumerate((803, 817, 831, 845)): L(f"h{i+1}", x, 244, 22, 44, "dh_digits", 8, 2)
+# speedo interior: ONE info module. Warnings → real warning-light icon + message, cycling through
+# everything that's on; nothing on → heading (cardinal + degrees). Then sim dilation.
+L("wicon", RG[0], 178, 68, 68, "dh_icons", 4, 4)
+L("msg", RG[0], 236, 232, 29, "dh_msgs", 2, 16)
+L("hcard", RG[0], 190, 46, 46, "dh_card", 4, 4)
+for i, x in enumerate((803, 817, 831, 845)): L(f"h{i+1}", x, 236, 22, 44, "dh_digits", 8, 2)
 for i, x in enumerate((818, 832, 846, 860)): L(f"d{i+1}", x, 312, 22, 44, "dh_digits", 8, 2)
 # bottom strip: coolant °C left, odometer right (0BIDII: outside temp | RUN timer)
-for i, x in enumerate((34, 48, 62)): L(f"e{i+1}", x, 428, 22, 44, "dh_digits", 8, 2)
-for i, x in enumerate((862, 876, 890, 904, 918, 932)): L(f"t{i+1}", x, 428, 22, 44, "dh_digits", 8, 2)
-L("tunit", 972, 428, 88, 22, "dh_labels", 4, 8)
-# telltale tags under the divider
-for k in range(9): L(f"tl{k+1}", 60 + 112 * k, 487, 104, 26, "dh_tell", 4, 8)
+for i, x in enumerate((34, 48, 62)): L(f"e{i+1}", x, STRIP_Y, 22, 44, "dh_digits", 8, 2)
+for i, x in enumerate((862, 876, 890, 904, 918, 932)): L(f"t{i+1}", x, STRIP_Y, 22, 44, "dh_digits", 8, 2)
+L("tunit", 972, STRIP_Y, 88, 22, "dh_labels", 4, 8)
 
 def polar(cx, cy, r, deg):
     a = math.radians(deg - 90); return (cx + r * math.cos(a), cy + r * math.sin(a))
@@ -190,12 +190,11 @@ def make_panel(metric, theme):
     fr(104.95, 13.8, 38.05, 1.8, P["g_scale"]); fr(144.5, 13, 9, 3.4, P["g_scale"])
     fr(157.5, 15.1, 1.9, 10.5, P["g_on"]); fr(157.5, 15.1, 6, 1.9, P["g_on"]); fr(157.5, 19.5, 5.3, 1.7, P["g_on"])
     # small dim labels (0BIDII .small)
-    d.text((24 * S, 372 * S), "x1000", font=f_small, fill=P["dim"], anchor="lm")
-    d.text((24 * S, 389 * S), "r/min", font=f_small, fill=P["dim"], anchor="lm")
-    d.text((1000 * S, 389 * S), "km/h" if metric else "mph", font=f_small, fill=P["dim"], anchor="rm")
+    d.text((24 * S, 418 * S), "x1000", font=f_small, fill=P["dim"], anchor="lm")
+    d.text((24 * S, 435 * S), "r/min", font=f_small, fill=P["dim"], anchor="lm")
+    d.text((1000 * S, 435 * S), "km/h" if metric else "mph", font=f_small, fill=P["dim"], anchor="rm")
     d.text(((RG[0] - 18) * S, 312 * S), "SIM", font=f_small, fill=P["dim"], anchor="rm")
-    d.text((74 * S, 428 * S), "°C", font=f_strip, fill=P["ink"], anchor="lm")
-    d.line([(24 * S, DIVIDER_Y * S), (1000 * S, DIVIDER_Y * S)], fill=P["line"], width=int(1.5 * S))
+    d.text((74 * S, STRIP_Y * S), "°C", font=f_strip, fill=P["ink"], anchor="lm")
     big = big.resize((PW, PH), Image.LANCZOS)
     a = big.getchannel("A").point(lambda v: v * P["alpha"] // 255); big.putalpha(a)
     return big
@@ -296,24 +295,17 @@ x0, y0, x1, y1 = cell_box(9, 4, 128, 128); g.ellipse((x0 + 44, y0 + 44, x1 - 44,
 arrows.save(f"{OUT}/dh_arrows.png")
 
 # =====================================================================
-# 8. MESSAGES 1024x512, 2x8 (512x64): white, tinted per message by the script
-#    (0BIDII info text is sentence case; warnings get a knocked-out triangle)
+# 8. MESSAGES 1024x1024, 2x16 (512x64): white, tinted by the script. Sentence case like 0BIDII;
+#    the warning icon above it carries the symbol, so no triangle here.
 # =====================================================================
 MSGS = ["", "Region border ahead", "Region border now", "Sim lag", "Waypoint reached", "Not in a vehicle",
         "Waypoint set", "Low fuel", "Out of fuel", "Engine overheating", "Oil pressure low", "Check tire pressure",
-        "Collision detected", "Pothole hit", "Limp mode", "Oil change due"]
-WARN = {1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15}
-msgs = Image.new("RGBA", (1024, 512), CLEAR); md = ImageDraw.Draw(msgs); f_msg = font(F_SEMI, 42)
+        "Collision detected", "Pothole hit", "Limp mode", "Oil change due",
+        "Brakes worn", "Check engine", "Body damage", "Engine off", "Engine cold", "Flat tire",
+        "Oil change overdue", "Fuel very low", "Engine failure"]
+msgs = Image.new("RGBA", (1024, 1024), CLEAR); md = ImageDraw.Draw(msgs); f_msg = font(F_SEMI, 44)
 for i, txt in enumerate(MSGS):
-    if not txt: continue
-    cx, cy = (i % 2) * 512 + 256, (i // 2) * 64 + 32
-    if i in WARN:
-        w = md.textlength(txt, font=f_msg); ix = cx - (w + 44) / 2 + 16
-        md.polygon([(ix, cy - 17), (ix - 18, cy + 14), (ix + 18, cy + 14)], fill=WHITE)
-        md.line([(ix, cy - 6), (ix, cy + 4)], fill=CLEAR, width=4); md.ellipse((ix - 2.5, cy + 7, ix + 2.5, cy + 12), fill=CLEAR)
-        md.text((ix + 28, cy), txt, font=f_msg, fill=WHITE, anchor="lm")
-    else:
-        md.text((cx, cy), txt, font=f_msg, fill=WHITE, anchor="mm")
+    if txt: md.text(((i % 2) * 512 + 256, (i // 2) * 64 + 32), txt, font=f_msg, fill=WHITE, anchor="mm")
 msgs.save(f"{OUT}/dh_msgs.png")
 
 # =====================================================================
@@ -344,16 +336,121 @@ for lvl in range(11):
 fsg.save(f"{OUT}/dh_fuelsegs.png")
 
 # =====================================================================
-# 10. TELLTALE TAGS 1024x512, 4x8 (256x64): filled pill, text knocked out
+# 10. WARNING ICONS 1024x1024, 4x4 (256x256): real dash warning-light symbols, white,
+#     tinted amber/red/etc. by the script. Index = the Engine's telltale number, so
+#     1 fuel  2 oil life (maintenance wrench)  3 oil pressure  4 coolant temp  5 TPMS
+#     6 brake  7 check engine  8 collision/damage  9 reduced power (turtle)  10 engine off (key)
+#     plus sim warnings: 11 region border  12 sim lag  13 pothole (suspension)
 # =====================================================================
-TELLS = ["", "FUEL", "OIL LIFE", "OIL PRESS", "TEMP", "TPMS", "BRAKE", "CHECK ENG", "DAMAGE", "LIMP", "ENG OFF"]
-tells = Image.new("RGBA", (1024, 512), CLEAR); td = ImageDraw.Draw(tells)
-for i, s in enumerate(TELLS):
-    if not s: continue
-    x0, y0, _, _ = cell_box(i, 4, 256, 64)
-    td.rounded_rectangle((x0 + 4, y0 + 6, x0 + 252, y0 + 58), radius=26, fill=WHITE)
-    text_c(td, (x0 + 128, y0 + 33), s, font(F_BOLD, 38 if len(s) < 8 else 33), CLEAR, spacing=1)
-tells.save(f"{OUT}/dh_tell.png")
+icons = Image.new("RGBA", (1024, 1024), CLEAR)
+def icon(i, draw_fn):
+    SS = 8; cell = Image.new("RGBA", (100 * SS, 100 * SS), CLEAR); g = ImageDraw.Draw(cell)
+    u = lambda *pts: [(x * SS, y * SS) for x, y in pts]
+    box = lambda x0, y0, x1, y1: (x0 * SS, y0 * SS, x1 * SS, y1 * SS)
+    draw_fn(g, u, box, SS)
+    x0, y0, _, _ = cell_box(i, 4, 256, 256)
+    icons.alpha_composite(cell.resize((232, 232), Image.LANCZOS), (int(x0) + 12, int(y0) + 12))
+def bang(g, u, box, SS, cx, top, bot, w=6, col=WHITE):          # "!" mark
+    g.rounded_rectangle(box(cx - w / 2, top, cx + w / 2, bot), radius=w / 2 * SS, fill=col)
+    g.ellipse(box(cx - w / 2 - .5, bot + 4, cx + w / 2 + .5, bot + 5 + w), fill=col)
+def poly_line(g, u, SS, pts, w):
+    g.line(u(*pts), fill=WHITE, width=int(w * SS), joint="curve")
+    for x, y in (pts[0], pts[-1]): g.ellipse(((x - w / 2) * SS, (y - w / 2) * SS, (x + w / 2) * SS, (y + w / 2) * SS), fill=WHITE)
+
+def fuel_pump(g, u, box, SS):
+    g.rounded_rectangle(box(22, 16, 60, 84), radius=5 * SS, fill=WHITE)
+    g.rounded_rectangle(box(29, 24, 53, 42), radius=2 * SS, fill=CLEAR)            # window
+    g.rounded_rectangle(box(14, 80, 68, 88), radius=2 * SS, fill=WHITE)            # base
+    poly_line(g, u, SS, [(60, 40), (72, 40), (72, 66), (80, 66), (80, 32), (72, 22)], 5)
+def wrench(g, u, box, SS):                                                       # Honda maintenance minder
+    poly_line(g, u, SS, [(26, 76), (58, 44)], 13)
+    c = (66, 34); g.ellipse(box(c[0] - 19, c[1] - 19, c[0] + 19, c[1] + 19), fill=WHITE)
+    ux, uy = .7071, -.7071; px, py = .7071, .7071
+    jaw = [(c[0] + ux * a + px * b, c[1] + uy * a + py * b) for a, b in ((0, -7), (0, 7), (30, 7), (30, -7))]
+    g.polygon(u(*jaw), fill=CLEAR); g.ellipse(box(c[0] - 7, c[1] - 7, c[0] + 7, c[1] + 7), fill=CLEAR)
+def oil_can(g, u, box, SS):
+    g.rounded_rectangle(box(26, 46, 62, 70), radius=3 * SS, fill=WHITE)            # body
+    g.rounded_rectangle(box(37, 38, 49, 47), radius=2 * SS, fill=WHITE)            # cap
+    poly_line(g, u, SS, [(27, 50), (14, 50), (14, 63), (27, 63)], 5)               # handle
+    g.polygon(u((60, 48), (88, 36), (90, 40), (60, 66)), fill=WHITE)               # spout
+    g.polygon(u((88, 50), (84.5, 60), (91.5, 60)), fill=WHITE); g.ellipse(box(84.5, 56, 91.5, 63), fill=WHITE)   # drip
+def coolant(g, u, box, SS):
+    g.rounded_rectangle(box(45, 10, 55, 58), radius=5 * SS, fill=WHITE)            # stem
+    g.ellipse(box(40, 50, 60, 70), fill=WHITE)                                      # bulb
+    for y in (20, 30, 40): g.rounded_rectangle(box(58, y - 2, 70, y + 2), radius=2 * SS, fill=WHITE)
+    for y in (78, 90):
+        pts = [(16 + t * 4, y + 3.5 * math.sin(t * math.pi / 2.5)) for t in range(18)]
+        g.line(u(*pts), fill=WHITE, width=int(5 * SS), joint="curve")
+def tpms(g, u, box, SS):
+    g.arc(box(16, 18, 84, 86), 140, 400, fill=WHITE, width=int(8 * SS))            # tire section, open top
+    for x in (26, 38, 50, 62, 74): g.rounded_rectangle(box(x - 3, 84, x + 3, 92), radius=1.5 * SS, fill=WHITE)   # tread
+    bang(g, u, box, SS, 50, 32, 58)
+def brake(g, u, box, SS):
+    g.ellipse(box(26, 26, 74, 74), outline=WHITE, width=int(6 * SS))
+    g.arc(box(12, 12, 88, 88), 125, 235, fill=WHITE, width=int(6 * SS))
+    g.arc(box(12, 12, 88, 88), -55, 55, fill=WHITE, width=int(6 * SS))
+    bang(g, u, box, SS, 50, 36, 55)
+def engine(g, u, box, SS):
+    g.polygon(u((26, 36), (64, 36), (70, 42), (78, 42), (78, 36), (88, 36), (88, 74), (78, 74), (78, 66), (70, 66),
+                (62, 76), (34, 76), (26, 68), (20, 68), (20, 76), (12, 76), (12, 44), (20, 44), (20, 52), (26, 52)), fill=WHITE)
+    g.rounded_rectangle(box(34, 24, 56, 36), radius=2 * SS, fill=WHITE)            # valve cover
+    g.rounded_rectangle(box(40, 18, 50, 25), radius=1 * SS, fill=WHITE)
+    g.polygon(u((32, 44), (60, 44), (64, 48), (64, 62), (58, 68), (36, 68), (32, 64)), fill=CLEAR)   # make it an outline
+def collision(g, u, box, SS):
+    sc = .54; ox, oy = 42, 60
+    P = lambda pts: [((ox + x * sc) * SS, (oy + y * sc) * SS) for x, y in pts]
+    def qb(p0, p1, p2, n=10): return [((1-t)**2*p0[0]+2*(1-t)*t*p1[0]+t*t*p2[0], (1-t)**2*p0[1]+2*(1-t)*t*p1[1]+t*t*p2[1]) for t in (j/n for j in range(n+1))]
+    body = [(-62, 22), (-56, -8)] + qb((-56, -8), (-50, -30), (-30, -32)) + [(30, -32)] + qb((30, -32), (50, -30), (56, -8)) \
+           + [(62, 22)] + qb((62, 22), (62, 34), (50, 34)) + [(-50, 34)] + qb((-50, 34), (-62, 34), (-62, 22))
+    g.polygon(P(body), fill=WHITE); g.polygon(P([(-40, -10), (-34, -24), (34, -24), (40, -10)]), fill=CLEAR)
+    for x in (-58, 38): g.rectangle(P([(x, 34), (x + 20, 46)])[0] + P([(x, 34), (x + 20, 46)])[1], fill=WHITE)
+    cx, cy = 80, 26; star = []                                                      # impact burst
+    for k in range(16):
+        r = 18 if k % 2 == 0 else 8; a = math.radians(k * 22.5)
+        star.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    g.polygon(u(*star), fill=WHITE)
+def turtle(g, u, box, SS):                                                       # reduced power / limp
+    g.pieslice(box(18, 30, 74, 86), 180, 360, fill=WHITE)                          # shell
+    g.rounded_rectangle(box(14, 56, 78, 63), radius=3 * SS, fill=WHITE)            # rim
+    g.ellipse(box(74, 46, 90, 62), fill=WHITE)                                      # head
+    for x in (24, 60): g.rounded_rectangle(box(x, 60, x + 10, 74), radius=3 * SS, fill=WHITE)   # legs
+    g.polygon(u((14, 58), (6, 64), (16, 62)), fill=WHITE)                          # tail
+def key_(g, u, box, SS):                                                         # engine off
+    g.ellipse(box(10, 32, 46, 68), fill=WHITE); g.ellipse(box(20, 42, 36, 58), fill=CLEAR)
+    g.rectangle(box(42, 45, 90, 55), fill=WHITE)
+    g.rectangle(box(70, 55, 76, 66), fill=WHITE); g.rectangle(box(82, 55, 88, 70), fill=WHITE)
+def border(g, u, box, SS):
+    for y in range(10, 90, 16): g.rounded_rectangle(box(61, y, 69, y + 10), radius=2 * SS, fill=WHITE)   # dashed line
+    poly_line(g, u, SS, [(12, 50), (42, 50)], 8)
+    g.polygon(u((40, 36), (56, 50), (40, 64)), fill=WHITE)
+def hourglass(g, u, box, SS):
+    g.rounded_rectangle(box(24, 10, 76, 18), radius=3 * SS, fill=WHITE); g.rounded_rectangle(box(24, 82, 76, 90), radius=3 * SS, fill=WHITE)
+    g.polygon(u((30, 18), (70, 18), (54, 50), (70, 82), (30, 82), (46, 50)), fill=WHITE)
+    g.polygon(u((37, 23), (63, 23), (50, 46)), fill=CLEAR); g.polygon(u((50, 56), (38, 77), (62, 77)), fill=CLEAR)
+    g.polygon(u((50, 64), (42, 77), (58, 77)), fill=WHITE)                          # sand
+def spring(g, u, box, SS):                                                       # pothole / suspension hit
+    g.rounded_rectangle(box(26, 10, 74, 17), radius=2 * SS, fill=WHITE); g.rounded_rectangle(box(26, 66, 74, 73), radius=2 * SS, fill=WHITE)
+    pts = [(50, 17)] + [(30 if k % 2 else 70, 21 + k * 7) for k in range(7)] + [(50, 66)]
+    g.line(u(*pts), fill=WHITE, width=int(6 * SS), joint="curve")
+    g.line(u((10, 88), (30, 88)), fill=WHITE, width=int(5 * SS)); g.line(u((70, 88), (90, 88)), fill=WHITE, width=int(5 * SS))
+    g.arc(box(30, 76, 70, 100), 0, 180, fill=WHITE, width=int(5 * SS))             # the hole
+for i, fn in enumerate([fuel_pump, wrench, oil_can, coolant, tpms, brake, engine, collision, turtle, key_, border, hourglass, spring], start=1):
+    icon(i, fn)
+icons.save(f"{OUT}/dh_icons.png")
+
+# =====================================================================
+# Warning module logic (mirrors DriveHUD_Display.lsl, used by the previews)
+#   telltale (sprite, color) → (icon, message); a transient sim message shows on its own
+# =====================================================================
+TRANSIENT_ICON = {1: 11, 2: 11, 3: 12, 4: 0, 5: 0, 6: 0, 12: 8, 13: 13}
+def warn_msg(sprite, col, fuel):
+    red = col == "red"
+    return {1: 8 if fuel <= 0.0002 else (23 if red else 7), 2: 22 if red else 15, 3: 10, 4: 9 if red else 20,
+            5: 21 if red else 11, 6: 16, 7: 17, 8: 18, 9: 24 if red else 14, 10: 19}[sprite]
+def warn_items(tells, fuel):
+    order = {"red": 0, "amber": 1}
+    items = [(sp, warn_msg(sp, col, fuel), col) for sp, col in tells]
+    return sorted(items, key=lambda it: order.get(it[2], 2))
 
 # =====================================================================
 # LSL LAYOUT out
@@ -371,7 +468,7 @@ def sheet_cell(sh, i, cols, rows):
     return sh.crop((int(c * w), int(r * h), int((c + 1) * w), int((r + 1) * h)))
 SHEETS = {"dh_digits": Image.open(f"{OUT}/dh_digits.png"), "dh_bigdigits": Image.open(f"{OUT}/dh_bigdigits.png"),
           "dh_labels": lab, "dh_gears": gears, "dh_card": cards, "dh_arrows": arrows, "dh_msgs": msgs, "dh_hbar": hbar,
-          "dh_tell": tells, "dh_fuelsegs": fsg, "dh_needle": needle}
+          "dh_icons": icons, "dh_fuelsegs": fsg, "dh_needle": needle}
 ROW = {r[0]: r for r in LAYOUT}
 def put(im, name, idx, tint, rot=0):
     _, cx, cy, w, h, tex, cols, rows = ROW[name]
@@ -393,7 +490,7 @@ def sweep(im, c, frac, rgba):
 
 def preview(name, theme, metric=False, sport=False, kmh=0, rpm=0.11, gear=0, hdg=315, arrow=10, dist="", dunit=6,
             msg=5, clock="12:27", fuel=0.8, temp=22, odo="9704.2", dil="1.00", tells=(), spd_code="ink", fuel_code="green",
-            temp_code="dim"):
+            temp_code="dim", show=0):
     P = THEMES[theme]
     im = make_panel(metric, theme)
     hot = rpm * 8 >= REDLINE
@@ -413,24 +510,31 @@ def preview(name, theme, metric=False, sport=False, kmh=0, rpm=0.11, gear=0, hdg
     put(im, "gear", gear, P["ink"]); put(im, "mode", 9 if sport else 8, P["red"] if sport else P["ink"])
     put(im, "narrow", arrow, P["ink"]); digits(im, "n", 4, dist, P["ink"]); put(im, "nunit", dunit, P["dim"])
     digits(im, "c", 5, clock, P["ink"])
-    MSG_COL = ["ink", "amber", "red", "amber", "green", "dim", "ink", "amber", "red", "red", "red", "amber", "red", "amber", "red", "amber"]
-    put(im, "msg", msg, P[MSG_COL[msg]])
-    put(im, "hcard", int((hdg + 22.5) // 45) % 8, P["ink"]); digits(im, "h", 4, f"{hdg:03d}°", P["dim"])
+    # the speedo info module: a transient sim message, else cycle the warnings, else the heading
+    MSG_COL = {1: "amber", 2: "red", 3: "amber", 4: "green", 5: "dim", 6: "ink", 12: "red", 13: "amber"}
+    items = warn_items(tells, fuel)
+    if msg in TRANSIENT_ICON:
+        put(im, "wicon", TRANSIENT_ICON[msg], P[MSG_COL[msg]]); put(im, "msg", msg, P[MSG_COL[msg]])
+    elif items:
+        ic, m, col = items[show % len(items)]
+        put(im, "wicon", ic, P[col]); put(im, "msg", m, P[col])
+    else:
+        put(im, "hcard", int((hdg + 22.5) // 45) % 8, P["ink"]); digits(im, "h", 4, f"{hdg:03d}°", P["dim"])
     digits(im, "d", 4, dil, P["dim"]); digits(im, "e", 3, str(temp), P["ink"]); digits(im, "t", 6, odo, P["ink"])
     put(im, "tunit", 2 if metric else 3, P["dim"])
-    for k, (ti, code) in enumerate(tells): put(im, f"tl{k+1}", ti, P[code])
-    d = ImageDraw.Draw(im); f = font(F_SEMI, 15); y = 418
+    d = ImageDraw.Draw(im); f = font(F_SEMI, 15); y = 452
     for ln in ("Bay City - Moloch", "Route 66 Rest Stop"): d.text((512, y), ln, font=f, fill=P["dim"], anchor="mm"); y += 17
     world = (110, 140, 175, 255) if theme == "dark" else (150, 175, 140, 255)
     bg = Image.new("RGBA", (PW + 80, PH + 80), world); bg.alpha_composite(im, (40, 40))
     bg.convert("RGB").save(f"{OUT}/{name}.png")
 
-preview("preview_parked_dark", "dark", tells=((10, "dim"),), temp_code="dim")
+preview("preview_parked_dark", "dark", tells=(), temp_code="dim")
 preview("preview_driving_dark", "dark", kmh=72, rpm=0.46, gear=7, hdg=272, arrow=4, dist="1.2", dunit=3, msg=0, clock="12:29",
         fuel=0.62, temp=88, odo="9712.6", dil="0.98", temp_code="green")
-preview("preview_warning_dark", "dark", sport=True, kmh=150, rpm=0.84, gear=8, hdg=180, arrow=0, dist="2.1", dunit=3, msg=2,
+preview("preview_warning_dark", "dark", sport=True, kmh=150, rpm=0.84, gear=8, hdg=180, arrow=0, dist="2.1", dunit=3, msg=0,
         clock="12:31", fuel=0.05, temp=118, dil="0.71", spd_code="red", fuel_code="red", temp_code="red",
-        tells=((1, "red"), (4, "red"), (5, "amber"), (8, "amber"), (9, "red")))
-preview("preview_driving_light", "light", metric=True, kmh=88, rpm=0.52, gear=8, hdg=45, arrow=2, dist="350", dunit=4, msg=6,
+        tells=((1, "red"), (4, "red"), (5, "amber"), (8, "amber"), (9, "red")), show=1)
+preview("preview_driving_light", "light", metric=True, kmh=88, rpm=0.52, gear=8, hdg=45, arrow=2, dist="350", dunit=4, msg=0,
         clock="3:05", fuel=0.4, temp=91, odo="5628.0", temp_code="green", tells=((2, "amber"),))
+sheet = Image.new("RGBA", (1024, 1024), (8, 10, 30, 255)); sheet.alpha_composite(icons); sheet.convert("RGB").save(f"{OUT}/preview_icons.png")
 print("done ->", OUT)
