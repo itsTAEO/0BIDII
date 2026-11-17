@@ -1,5 +1,5 @@
-# DriveHUD (Second Life)
+# DriveHUD (Second Life): side project
 
-A driver's HUD for SL roleplay sims, with diagnostics for roleplay mechanics. It's meant to work with any car.
+A driver's HUD for SL roleplay sims, with diagnostics for roleplay mechanics. It's meant to work with any car. This is separate from the 0BIDII car app.
 
-The current LSL prototype (Engine, Display, Radar, Pump, CarModule scripts, plus SPEC and Build Guide) still lives in the Claude Project and hasn't been imported yet.
+The LSL prototype (Engine, Display, Radar, Pump, CarModule scripts, plus SPEC and Build Guide) hasn't been imported yet.

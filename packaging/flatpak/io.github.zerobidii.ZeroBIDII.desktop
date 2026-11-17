@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=0BIDII
+GenericName=OBD-II Live Data
+Comment=Read-only live gauges, pairing and drive logging for the Civic Si
+Icon=io.github.zerobidii.ZeroBIDII
+Exec=0bidii
+Terminal=false
+Categories=Utility;
+Keywords=obd;obd2;car;diagnostics;elm327;honda;civic;bluetooth;
+StartupNotify=true
+StartupWMClass=io.github.zerobidii.ZeroBIDII
+SingleMainWindow=true
+Actions=browser;demo;terminal;
+
+[Desktop Action browser]
+Name=Open in browser
+Exec=0bidii gauge --exit-when-idle
+
+[Desktop Action demo]
+Name=Demo car
+Exec=0bidii --mock --no-auto-connect
+
+[Desktop Action terminal]
+Name=Terminal dash
+Exec=0bidii-launch

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.zerobidii.ZeroBIDII</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.zerobidii">
+    <name>0BIDII</name>
+  </developer>
+  <name>0BIDII</name>
+  <summary>OBD-II live data, logging and safety-checked service tools</summary>
+  <description>
+    <p>
+      Live gauges, Bluetooth pairing, CSV drive logs and a Claude connector for a 2023 Honda Civic Si,
+      using an ELM327 adapter such as the Veepeak OBDCheck BLE.
+    </p>
+    <p>
+      Read-only by default. Clearing codes, module resets and expert writes need the car
+      stopped, the engine off, a healthy battery and a typed confirmation. ECU flashing is never sent.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.zerobidii.ZeroBIDII.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.10.0" date="2026-11-16">
+      <description>
+        <p>0BIDII Link merged in: fuel, range, mileage, oil life, warning lights and battery on your phone, HondaLink style. Read-only.</p>
+      </description>
+    </release>
+    <release version="0.9.0" date="2026-11-15">
+      <description>
+        <p>Dark and light themes. Service tools to clear codes, reset modules and send expert requests, behind safety checks.</p>
+      </description>
+    </release>
+    <release version="0.8.2" date="2026-11-15">
+      <description>
+        <p>Dashboard polish: cleaner needles, larger readings and a labeled trace.</p>
+      </description>
+    </release>
+    <release version="0.8.1" date="2026-11-15">
+      <description>
+        <p>0BIDII name everywhere. Explains why if the app window can't open.</p>
+      </description>
+    </release>
+    <release version="0.8.0" date="2026-11-15">
+      <description>
+        <p>Detects the car make and model year from the VIN and can show your own make logo.</p>
+      </description>
+    </release>
+    <release version="0.7.0" date="2026-11-15">
+      <description>
+        <p>Renamed to 0BIDII. The dash can show your own car picture.</p>
+      </description>
+    </release>
+    <release version="0.6.0" date="2026-11-15">
+      <description>
+        <p>Opens in its own app window, with browser mode kept as an option. New flat white logo.</p>
+      </description>
+    </release>
+    <release version="0.5.0" date="2026-11-15">
+      <description>
+        <p>Renamed to 0BiDi with a new logo. The dashboard opens without the adapter and can pair it over Bluetooth.</p>
+      </description>
+    </release>
+    <release version="0.4.2" date="2026-11-15">
+      <description>
+        <p>Prebuilt Fedora RPM.</p>
+      </description>
+    </release>
+    <release version="0.4.0" date="2026-11-15">
+      <description>
+        <p>Graphical cluster dashboard in the browser.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-11-15">
+      <description>
+        <p>Civic-style digital cluster dashboard.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-11-15">
+      <description>
+        <p>Linux Flatpak packaging.</p>
+      </description>
+    </release>
+  </releases>
+</component>

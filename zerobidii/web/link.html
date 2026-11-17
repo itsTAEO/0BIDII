@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Link">
+<meta name="theme-color" content="#010208">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>0BIDII Link</title>
+<style>
+  :root {
+    --night: #010208; --panel: #070a22; --panel2: #0b0f30; --line: #161c48;
+    --ink: #eef0ff; --dim: #868ec4; --faint: #2a3163;
+    --red: #eb3434; --green: #5adc8c; --amber: #ffb02e; --accent: #6c5fd6;
+    --primary: #33277a; --primary-edge: #5446b0; --primary-ink: #eef0ff;
+    --font: "Bahnschrift", "DIN Alternate", "DIN 2014", "Barlow", "Roboto Condensed", "Arial Narrow", system-ui, -apple-system, sans-serif;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --night: #e8eaf2; --panel: #ffffff; --panel2: #f4f5fb; --line: #e3e6f1;
+      --ink: #11142b; --dim: #575e8c; --faint: #c9cde3;
+      --red: #d42323; --green: #0f9d4c; --amber: #b86e00; --accent: #6d5df0;
+      --primary: #4a3ac2; --primary-edge: #3a2ca6; --primary-ink: #ffffff;
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--night); color: var(--ink); font-family: var(--font); }
+  body { min-height: 100dvh; padding: calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 18px); }
+  main { max-width: 480px; margin: 0 auto; display: grid; gap: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  header { display: flex; align-items: center; gap: 10px; }
+  header .title { flex: 1; min-width: 0; }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: .04em; font-weight: 700; }
+  header h1 small { font-size: 12px; letter-spacing: .25em; color: var(--accent); margin-left: 4px; vertical-align: 3px; }
+  header .car { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px; border-radius: 999px;
+          background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.stale { background: var(--amber); }
+  .dot.off { background: var(--red); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; }
+  .label { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  .sub { color: var(--dim); font-size: 14px; margin-top: 2px; }
+
+  .fuel { display: grid; grid-template-columns: 1fr; justify-items: center; padding-bottom: 10px; }
+  /* Civic-style fuel gauge, drawn on an even grid; follows the light/dark theme */
+  .cluster { width: 100%; margin: 14px 0 12px; --g-on: #e3e7fa; --g-off: #1d2350; --g-scale: #c4c8e6; --g-red: #f25c22; }
+  @media (prefers-color-scheme: light) { .cluster { --g-on: #1d2140; --g-off: #d5d9ea; --g-scale: #50567f; --g-red: #e4501a; } }
+  .cluster svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .cluster .seg { fill: var(--g-off); }
+  .cluster .seg.on { fill: var(--g-on); }
+  .cluster .scale, .cluster .letter { fill: var(--g-scale); }
+  .cluster .letter { fill: var(--g-on); }
+  .cluster .reserve { fill: var(--g-red); }
+  .cluster text { font-family: var(--font); font-weight: 700; font-size: 14.6px; fill: var(--g-on); font-variant-numeric: tabular-nums; }
+  .cluster text .pct { font-size: 9px; font-weight: 600; }
+  .cluster.low text { fill: var(--amber); }
+  .fuel .big small { font-size: 22px; color: var(--dim); }
+  .fuel .range { font-size: 18px; margin-top: 2px; }
+  .fuel .range b { font-size: 30px; }
+  .fuel .meta { display: flex; gap: 14px; color: var(--dim); font-size: 13px; margin-top: 6px; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile { min-height: 132px; display: flex; flex-direction: column; gap: 6px; }
+  .tile .value { font-size: 30px; font-weight: 700; line-height: 1.1; }
+  .tile .value small { font-size: 15px; color: var(--dim); font-weight: 400; }
+  .tile .note { font-size: 13px; color: var(--dim); margin-top: auto; }
+  .oil { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; }
+  .oil svg { width: 64px; height: 64px; }
+  .badge { display: inline-block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 2px 7px;
+           border-radius: 6px; background: var(--panel2); border: 1px solid var(--line); color: var(--dim); }
+  .ok { color: var(--green); } .warn { color: var(--amber); } .bad { color: var(--red); }
+
+  .alert { display: none; border-color: var(--red); background: color-mix(in srgb, var(--red) 12%, var(--panel)); }
+  .alert.show { display: block; }
+  .info { display: none; font-size: 14px; color: var(--dim); line-height: 1.45; }
+  .info.show { display: block; }
+  .info b { color: var(--ink); }
+
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button { font: inherit; font-size: 16px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+           border-radius: 14px; padding: 13px 12px; min-height: 48px; cursor: pointer; }
+  button.primary { background: var(--primary); border-color: var(--primary-edge); color: var(--primary-ink); }
+  button:disabled { opacity: .5; }
+  .wide { grid-column: 1 / -1; }
+  footer { text-align: center; color: var(--dim); font-size: 12px; line-height: 1.5; padding: 4px 8px; }
+
+  dialog { border: 1px solid var(--line); border-radius: 22px 22px 0 0; background: var(--panel); color: var(--ink);
+           width: 100%; max-width: 520px; margin: auto auto 0; padding: 18px 18px calc(env(safe-area-inset-bottom) + 18px); }
+  dialog::backdrop { background: rgba(1, 2, 8, .7); }
+  dialog h2 { margin: 0 0 4px; font-size: 20px; }
+  dialog section { border-top: 1px solid var(--line); padding: 14px 0 4px; margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  dialog p { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.4; }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; min-width: 0; }
+  input { font: inherit; font-size: 17px; color: var(--ink); background: var(--panel2); border: 1px solid var(--line);
+          border-radius: 12px; padding: 12px; min-height: 48px; }
+  .msg { min-height: 20px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="title">
+      <h1>0BIDII<small>LINK</small></h1>
+      <div class="car" id="car">Your Civic</div>
+    </div>
+    <div class="pill" id="src" role="status" aria-live="polite"><span class="dot" id="src-dot"></span><span id="src-text">Connecting…</span></div>
+  </header>
+
+  <div class="card alert" id="mil" role="alert">
+    <div class="label bad">Check engine</div>
+    <div id="mil-text" style="font-size:17px;margin-top:4px">The check-engine light is on.</div>
+    <div class="sub">Open 0BIDII on the laptop to see the codes. Link only reads.</div>
+  </div>
+
+  <div class="card info" id="setup"></div>
+
+  <section class="card fuel" aria-label="Fuel">
+    <div class="label" style="justify-self:start">Fuel</div>
+    <div class="cluster">
+      <svg id="fuel-gauge" viewBox="10 10 155.5 17.6" role="img" aria-label="Fuel gauge">
+        <!-- fuel % where the dash has its pump light and E -->
+        <text id="fuel-pct-text" x="46" y="25.6" text-anchor="end"><tspan id="fuel-pct">—</tspan><tspan class="pct">%</tspan></text>
+        <!-- scale: reserve block over the first bar, F block over the last, half tick dead center; every gap = bar gap -->
+        <rect class="reserve" x="50" y="13" width="9" height="3.4"/>
+        <g class="scale">
+          <rect x="60.5" y="13.8" width="38.05" height="1.8"/>
+          <rect x="100.05" y="13" width="3.4" height="3.4" rx=".5"/>
+          <rect x="104.95" y="13.8" width="38.05" height="1.8"/>
+          <rect x="144.5" y="13" width="9" height="3.4"/>
+        </g>
+        <g id="fuel-segs">
+          <rect class="seg" x="50" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="60.5" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="71" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="81.5" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="92" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="102.5" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="113" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="123.5" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="134" y="20" width="9" height="5.6" rx=".6"/>
+          <rect class="seg" x="144.5" y="20" width="9" height="5.6" rx=".6"/>
+        </g>
+        <g class="letter"><rect x="157.5" y="15.1" width="1.9" height="10.5"/><rect x="157.5" y="15.1" width="6" height="1.9"/><rect x="157.5" y="19.5" width="5.3" height="1.7"/></g>
+      </svg>
+    </div>
+    <div class="range num"><b id="range">—</b> mi range</div>
+    <div class="meta num"><span id="gal">— gal</span><span id="mpg">— mpg</span></div>
+  </section>
+
+  <div class="grid">
+    <section class="card tile" aria-label="Oil life">
+      <div class="label">Oil life</div>
+      <div class="oil">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="26" fill="none" stroke="var(--faint)" stroke-width="8"/>
+          <circle id="oil-ring" cx="32" cy="32" r="26" fill="none" stroke="var(--green)" stroke-width="8" stroke-linecap="round"
+                  pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 32 32)"/>
+        </svg>
+        <div class="value num"><span id="oil-pct">—</span><small>%</small></div>
+      </div>
+      <div id="oil-status" style="font-size:14px">—</div>
+      <div class="note"><span class="badge" id="oil-src">estimate</span> <span id="oil-note"></span></div>
+    </section>
+
+    <section class="card tile" aria-label="Mileage">
+      <div class="label">Mileage</div>
+      <div class="value num" id="odo">—</div>
+      <div class="note" id="odo-note">—</div>
+    </section>
+
+    <section class="card tile" aria-label="Warning lights">
+      <div class="label">Warning lights</div>
+      <div class="value" id="lights" style="font-size:22px">—</div>
+      <div class="note" id="lights-note">Check-engine light and stored codes</div>
+    </section>
+
+    <section class="card tile" aria-label="Battery">
+      <div class="label">12 V battery</div>
+      <div class="value num" id="batt">—</div>
+      <div class="note" id="batt-note">—</div>
+    </section>
+  </div>
+
+  <div class="actions">
+    <button type="button" id="btn-refresh">Refresh</button>
+    <button type="button" class="primary" id="btn-update">Update</button>
+    <button type="button" class="wide" id="btn-direct">Read the car directly</button>
+  </div>
+
+  <footer id="foot">Reads only. Nothing here can change anything in the car.</footer>
+</main>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <h2 id="sheet-title">Update Link</h2>
+  <p>What your dash says keeps the estimates honest. None of this is sent to the car.</p>
+
+  <section>
+    <div class="label">Oil change</div>
+    <p>Just changed the oil? Log it. Leave the odometer blank to use the current reading.</p>
+    <div class="row"><input id="in-change-odo" inputmode="decimal" placeholder="Odometer (optional)" aria-label="Odometer at the oil change"><button type="button" class="primary" id="btn-change">Log it</button></div>
+  </section>
+
+  <section>
+    <div class="label">Oil life on the dash</div>
+    <p>Type the oil life % your dash shows. Do this every few weeks so the estimate keeps learning.</p>
+    <div class="row"><input id="in-dash" inputmode="numeric" placeholder="e.g. 70" aria-label="Oil life percent on the dash"><button type="button" class="primary" id="btn-dash">Save</button></div>
+  </section>
+
+  <section>
+    <div class="label">Odometer</div>
+    <p>If your Civic doesn't report its mileage, set it once from the dash and Link keeps counting.</p>
+    <div class="row"><input id="in-odo" inputmode="decimal" placeholder="Miles on the dash" aria-label="Odometer miles"><button type="button" class="primary" id="btn-odo">Set</button></div>
+  </section>
+
+  <section>
+    <div class="label">Link key</div>
+    <p id="key-note">Comes in the link 0BIDII shows you. Paste it here if this phone lost it.</p>
+    <div class="row"><input id="in-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Link key" aria-label="Link key"><button type="button" id="btn-key">Save</button></div>
+  </section>
+
+  <div class="msg" id="sheet-msg" role="status" aria-live="polite"></div>
+  <button type="button" class="wide" id="btn-close" style="width:100%" autofocus>Done</button>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KM_PER_MI = 1.609344;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
+};
+
+// ---- key from the link, then out of the address bar ---------------------------
+(function takeKey() {
+  const u = new URL(location.href);
+  const k = u.searchParams.get("k");
+  if (k) {
+    store.set("link_key", k);
+    u.searchParams.delete("k");
+    history.replaceState(null, "", u.pathname + (u.search || ""));
+  }
+})();
+const key = () => store.get("link_key", "");
+
+let last = store.get("last_status", null);   // the last good status from the server
+let mode = "local";
+let direct = null;                            // set while reading the Veepeak straight from the phone
+
+function fmt(n, digits = 0) {
+  return n == null || isNaN(n) ? "—" : Number(n).toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+}
+function ago(s) {
+  if (s == null) return "";
+  if (s < 90) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400 * 2) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+}
+
+// ---- drawing --------------------------------------------------------------------
+function render(st, how) {
+  if (!st) return;
+  const v = st.vehicle;
+  $("car").textContent = v && v.label ? v.label + (st.vin ? ` · …${st.vin.slice(-6)}` : "") : "Your Civic";
+
+  // fuel
+  const f = st.fuel_pct;
+  $("fuel-pct").textContent = fmt(f);
+  // 10 segments like the Civic's cluster; any fuel left keeps at least one lit
+  const lit = f == null ? 0 : Math.max(f > 1 ? 1 : 0, Math.min(10, Math.round(f / 10)));
+  document.querySelectorAll("#fuel-segs .seg").forEach((s, i) => s.classList.toggle("on", i < lit));
+  $("fuel-gauge").setAttribute("aria-label", f == null ? "Fuel gauge" : `Fuel gauge: ${lit} of 10 bars`);
+  document.querySelector(".cluster").classList.toggle("low", f != null && f < 12);   // amber % = low fuel
+  $("range").textContent = fmt(st.range_mi);
+  $("gal").textContent = `${fmt(st.fuel_gal, 1)} of ${fmt(st.tank_gal || 12.4, 1)} gal`;
+  $("mpg").textContent = st.mpg ? `${fmt(st.mpg, 1)} mpg ${st.mpg_learned ? "(yours)" : "(EPA, learning)"}` : "— mpg";
+
+  // oil
+  const o = st.oil || {};
+  $("oil-pct").textContent = fmt(o.pct);
+  const oilColor = { ok: "var(--green)", due_soon: "var(--amber)", due_now: "var(--red)", past_due: "var(--red)" }[o.level] || "var(--faint)";
+  $("oil-ring").setAttribute("stroke", oilColor);
+  $("oil-ring").setAttribute("stroke-dasharray", `${o.pct == null ? 0 : Math.max(0.5, o.pct)} 100`);
+  $("oil-status").textContent = o.text || "—";
+  $("oil-status").className = { ok: "ok", due_soon: "warn", due_now: "bad", past_due: "bad" }[o.level] || "";
+  $("oil-src").textContent = o.source === "honda" ? "Honda" : "estimate";
+  const bits = [];
+  if (o.miles_since_change != null) bits.push(`${fmt(o.miles_since_change)} mi since change`);
+  else if (o.days_since_change != null) bits.push(`${o.days_since_change} days since change`);
+  if (o.source === "estimate" && o.calibrations === 0 && o.pct != null) bits.push("not calibrated yet");
+  $("oil-note").textContent = bits.join(" · ");
+
+  // mileage
+  $("odo").innerHTML = st.odometer_mi == null ? "—" : `${fmt(st.odometer_mi)}<small> mi</small>`;
+  $("odo-note").textContent = st.odometer_mi == null ? "Set it once from the dash (Update)" :
+    st.odometer_source === "car" ? "From the car" : "Counted by Link since you set it";
+
+  // lights
+  const mil = st.mil_on;
+  $("lights").textContent = mil == null ? "—" : mil ? "Check engine" : "All clear";
+  $("lights").className = "value " + (mil == null ? "" : mil ? "bad" : "ok");
+  $("lights-note").textContent = st.dtc_count ? `${st.dtc_count} stored code${st.dtc_count === 1 ? "" : "s"}` : "Check-engine light and stored codes";
+  $("mil").classList.toggle("show", !!mil);
+  if (mil) $("mil-text").textContent = `The check-engine light is on${st.dtc_count ? ` (${st.dtc_count} code${st.dtc_count === 1 ? "" : "s"})` : ""}.`;
+
+  // battery
+  $("batt").innerHTML = st.battery_v == null ? "—" : `${fmt(st.battery_v, 1)}<small> V</small>`;
+  $("batt-note").textContent = st.battery_verdict || "—";
+  const bv = st.battery_v;
+  $("batt").className = "value num " + (bv == null ? "" : st.engine_running ? (bv >= 13.2 ? "ok" : "warn") : bv >= 12.4 ? "ok" : bv >= 12.2 ? "warn" : "bad");
+
+  // where it came from
+  setSource(st, how);
+  setupHints(st);
+}
+
+function setSource(st, how) {
+  const dot = $("src-dot"), text = $("src-text");
+  if (how === "direct") { dot.className = "dot live"; text.textContent = "Direct · Veepeak"; return; }
+  if (how === "offline") { dot.className = "dot off"; text.textContent = `Offline · ${ago(st.age_s) || "saved"}`; return; }
+  const age = st.age_s;
+  const who = st.mode === "relay" ? "Car box" : "Laptop";
+  if (st.mode === "local" && !st.connected) { dot.className = "dot stale"; text.textContent = `${who} · car not connected`; return; }
+  if (st.mode === "relay" && st.box_seen_s != null && st.box_seen_s > 600) {
+    dot.className = "dot stale"; text.textContent = `Car box quiet · ${ago(st.box_seen_s)}`; return;
+  }
+  if (age == null) { dot.className = "dot"; text.textContent = `${who} · waiting`; return; }
+  dot.className = "dot " + (age < 300 ? "live" : "stale");
+  text.textContent = `${who} · ${ago(age)}`;
+}
+
+function setupHints(st) {
+  const tips = [];
+  if (!st.oil_change_logged) tips.push("<b>Log your last oil change</b> (Update) so oil life can start counting.");
+  if (st.odometer_mi == null && st.fuel_pct != null) tips.push("<b>Set your odometer</b> once from the dash. Your car doesn't report it.");
+  if (st.pending) tips.push(`${st.pending} change${st.pending === 1 ? "" : "s"} waiting for the car box to check in.`);
+  $("setup").innerHTML = tips.join("<br>");
+  $("setup").classList.toggle("show", tips.length > 0);
+}
+
+// ---- talking to 0BIDII (laptop, car box or relay) ---------------------------------
+async function api(path, body) {
+  const opts = { headers: { "X-Link-Key": key() }, cache: "no-store" };
+  if (body) { opts.method = "POST"; opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+let timer = null;
+async function poll() {
+  clearTimeout(timer);
+  if (direct) return;
+  if (!key()) {
+    $("setup").innerHTML = "<b>No Link key on this phone.</b> Open the link 0BIDII shows you (it has the key in it), or paste the key under Update.";
+    $("setup").classList.add("show");
+    $("src-dot").className = "dot off"; $("src-text").textContent = "No key";
+  } else {
+    try {
+      const st = await api("api/status");
+      mode = st.mode;
+      last = st; store.set("last_status", st);
+      render(st, "server");
+    } catch (e) {
+      if (last) render(Object.assign({}, last, { age_s: last.time ? Math.round(Date.now() / 1000 - last.time) : null }), "offline");
+      else { $("src-dot").className = "dot off"; $("src-text").textContent = "Can't reach 0BIDII"; }
+      if (/key/i.test(e.message)) { $("setup").innerHTML = `<b>${e.message}</b>`; $("setup").classList.add("show"); }
+    }
+  }
+  timer = setTimeout(poll, mode === "relay" ? 30000 : 15000);
+}
+
+$("btn-refresh").onclick = async () => {
+  if (direct) return directRead().catch(showDirectError);
+  try { await api("api/refresh", {}); } catch (e) { /* relay or offline: just re-poll */ }
+  setTimeout(poll, mode === "local" ? 1500 : 0);
+};
+
+// ---- update sheet ---------------------------------------------------------------
+const sheet = $("sheet");
+$("btn-update").onclick = () => { $("sheet-msg").textContent = ""; $("in-key").value = ""; sheet.showModal(); };
+$("btn-close").onclick = () => sheet.close();
+sheet.addEventListener("click", e => { if (e.target === sheet) sheet.close(); });
+
+async function send(ev, input) {
+  const msg = $("sheet-msg");
+  msg.className = "msg"; msg.textContent = "Saving…";
+  try {
+    const res = await api("api/calibrate", ev);
+    msg.className = "msg ok";
+    msg.textContent = res.note || "Saved.";
+    if (input) input.value = "";
+    if (res.status) { last = res.status; store.set("last_status", last); render(last, "server"); }
+    else poll();
+  } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+}
+$("btn-change").onclick = () => {
+  if (!confirm("Log an oil change now? This resets oil life to 100%.")) return;
+  const v = $("in-change-odo").value.trim();
+  send({ type: "oil_change", odometer_mi: v === "" ? null : Number(v.replace(/,/g, "")) }, $("in-change-odo"));
+};
+$("btn-dash").onclick = () => send({ type: "dash_oil", pct: Number($("in-dash").value) }, $("in-dash"));
+$("btn-odo").onclick = () => send({ type: "set_odometer", mi: Number($("in-odo").value.replace(/,/g, "")) }, $("in-odo"));
+$("btn-key").onclick = () => {
+  const k = $("in-key").value.trim();
+  if (!k) return;
+  store.set("link_key", k); $("sheet-msg").className = "msg ok"; $("sheet-msg").textContent = "Key saved."; poll();
+};
+
+// ---- direct: phone -> Veepeak over Bluetooth LE (Bluefy on iPhone, Chrome on Android) -----
+// Read-only: only standard mode-01 reads and the adapter's voltage. Same as 0BIDII's allow-list.
+const BLE_SERVICES = [
+  "0000fff0-0000-1000-8000-00805f9b34fb",   // Veepeak OBDCheck BLE and most ELM327 BLE clones
+  "0000ffe0-0000-1000-8000-00805f9b34fb",
+  "000018f0-0000-1000-8000-00805f9b34fb",
+  "e7810a71-73ae-499d-8c15-faa9aef0c3f2",   // Vgate iCar / vLinker
+];
+const ALLOWED = /^(AT(Z|E0|L0|S0|H0|SP0|RV|AT1)|01[0-9A-F]{2})$/;
+
+class BleElm {
+  constructor() { this.buf = ""; this.wait = null; this.enc = new TextEncoder(); this.dec = new TextDecoder(); }
+  async open() {
+    this.dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    this.dev.addEventListener("gattserverdisconnected", () => { if (direct === this) stopDirect("Veepeak disconnected."); });
+    const gatt = await this.dev.gatt.connect();
+    for (const uuid of BLE_SERVICES) {
+      let svc; try { svc = await gatt.getPrimaryService(uuid); } catch (e) { continue; }
+      for (const c of await svc.getCharacteristics()) {
+        if (!this.rx && (c.properties.notify || c.properties.indicate)) this.rx = c;
+        if (!this.tx && (c.properties.write || c.properties.writeWithoutResponse)) this.tx = c;
+      }
+      if (this.rx && this.tx) break;
+    }
+    if (!this.rx || !this.tx) throw new Error("That device doesn't look like an OBD adapter.");
+    this.rx.addEventListener("characteristicvaluechanged", e => {
+      this.buf += this.dec.decode(e.target.value);
+      if (this.buf.includes(">") && this.wait) { const t = this.buf; this.buf = ""; const w = this.wait; this.wait = null; w(t); }
+    });
+    await this.rx.startNotifications();
+  }
+  async cmd(c, ms = 4000) {
+    c = c.toUpperCase().replace(/\s/g, "");
+    if (!ALLOWED.test(c)) throw new Error("Blocked: " + c);   // read-only, always
+    this.buf = "";
+    const done = new Promise((res, rej) => { this.wait = res; setTimeout(() => { if (this.wait === res) { this.wait = null; rej(new Error("Adapter timed out on " + c)); } }, ms); });
+    const bytes = this.enc.encode(c + "\r");
+    for (let i = 0; i < bytes.length; i += 20) {
+      const chunk = bytes.slice(i, i + 20);
+      if (this.tx.properties.writeWithoutResponse) await this.tx.writeValueWithoutResponse(chunk);
+      else await this.tx.writeValue(chunk);
+    }
+    const text = await done;
+    return text.replace(/>/g, "").split(/[\r\n]+/).map(s => s.trim()).filter(s => s && s !== c && !/^SEARCHING/i.test(s));
+  }
+  async init() {
+    await this.cmd("ATZ", 5000).catch(() => {});
+    for (const c of ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0"]) await this.cmd(c);
+    const r = await this.cmd("0100", 12000);
+    if (r.some(l => /UNABLE|NO DATA|ERROR/i.test(l))) throw new Error("Adapter is on, but the car isn't answering. Turn the ignition ON.");
+  }
+  async pid(p) {
+    const lines = await this.cmd("01" + p);
+    const want = "41" + p.toUpperCase();
+    for (const l of lines) {
+      const hex = l.replace(/[^0-9A-F]/gi, "").toUpperCase();
+      const i = hex.indexOf(want);
+      if (i >= 0) { const out = []; for (let j = i + 4; j + 1 < hex.length; j += 2) out.push(parseInt(hex.slice(j, j + 2), 16)); return out; }
+    }
+    return null;
+  }
+  close() { try { this.dev && this.dev.gatt.disconnect(); } catch (e) { /* already gone */ } }
+}
+
+function verdict(v, running) {
+  if (v == null) return "Couldn't read the battery";
+  if (running) return v >= 13.2 ? "Charging normally" : "Engine's running but it isn't charging well";
+  return v >= 12.6 ? "Healthy" : v >= 12.4 ? "OK" : v >= 12.2 ? "Low. A drive will top it up" : "Very low. Charge it or have it tested";
+}
+
+async function directRead() {
+  const e = direct;
+  const base = last || {};
+  const fuel = await e.pid("2F");
+  const mil = await e.pid("01");
+  const rpm = await e.pid("0C");
+  const odoCar = await e.pid("A6");
+  const dsc = odoCar ? null : await e.pid("31");
+  const vl = (await e.cmd("ATRV")).find(l => /V$/i.test(l));
+  const volts = vl ? parseFloat(vl) : null;
+  const fuelPct = fuel ? Math.round(fuel[0] * 1000 / 255) / 10 : null;
+  const tank = base.tank_gal || 12.4, mpg = base.mpg || 31;
+  let odo = null, odoSrc = null;
+  if (odoCar && odoCar.length >= 4) { odo = ((odoCar[0] * 2 ** 24 + odoCar[1] * 65536 + odoCar[2] * 256 + odoCar[3]) / 10) / KM_PER_MI; odoSrc = "car"; }
+  else if (dsc && base.odometer_mi != null && base.dsc_km != null) {
+    const km = dsc[0] * 256 + dsc[1];
+    odo = base.odometer_mi + (km >= base.dsc_km ? (km - base.dsc_km) / KM_PER_MI : 0); odoSrc = "tracked";
+  } else if (base.odometer_mi != null) { odo = base.odometer_mi; odoSrc = base.odometer_source; }
+  const running = !!(rpm && (rpm[0] * 256 + rpm[1]) / 4 > 300);
+  const gal = fuelPct == null ? null : Math.round(fuelPct / 100 * tank * 10) / 10;
+  const st = Object.assign({}, base, {
+    fuel_pct: fuelPct, fuel_gal: gal, tank_gal: tank, range_mi: gal == null ? null : Math.round(gal * mpg), mpg,
+    mil_on: mil ? !!(mil[0] & 0x80) : null, dtc_count: mil ? mil[0] & 0x7f : null,
+    odometer_mi: odo, odometer_source: odoSrc, battery_v: volts, battery_verdict: verdict(volts, running),
+    engine_running: running, age_s: 0,
+  });
+  render(st, "direct");
+  $("foot").textContent = "Reading the Veepeak straight from this phone. Oil life is from the last sync with 0BIDII.";
+}
+
+function showDirectError(e) { $("foot").textContent = "Direct read failed: " + (e && e.message || e); }
+
+function stopDirect(why) {
+  const d = direct; direct = null;
+  clearInterval(stopDirect.t);
+  if (d) d.close();
+  $("btn-direct").textContent = "Read the car directly";
+  $("foot").textContent = why || "Reads only. Nothing here can change anything in the car.";
+  poll();
+}
+
+$("btn-direct").onclick = async () => {
+  if (direct) return stopDirect();
+  if (!navigator.bluetooth || !window.isSecureContext) {
+    $("foot").innerHTML = "Reading the Veepeak straight from the phone needs Bluetooth in the browser. On iPhone, open your <b>https</b> Link address (the XNAS2 relay) in the free <b>Bluefy</b> browser. Safari can't do Bluetooth. Also close any other app that's using the Veepeak.";
+    return;
+  }
+  const e = new BleElm();
+  try {
+    $("btn-direct").disabled = true; $("foot").textContent = "Pick your VEEPEAK…";
+    await e.open(); await e.init();
+    direct = e; clearTimeout(timer);
+    $("btn-direct").textContent = "Stop direct reading";
+    await directRead();
+    stopDirect.t = setInterval(() => directRead().catch(showDirectError), 20000);
+  } catch (err) { e.close(); direct = null; showDirectError(err); }
+  finally { $("btn-direct").disabled = false; }
+};
+
+// ---- go ---------------------------------------------------------------------------
+if (last) render(Object.assign({}, last, { age_s: last.time ? Math.round(Date.now() / 1000 - last.time) : null }), "offline");
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !direct) poll(); });
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+poll();
+</script>
+</body>
+</html>
