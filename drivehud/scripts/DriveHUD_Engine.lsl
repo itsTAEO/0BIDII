@@ -1,5 +1,5 @@
 // =====================================================================
-//  DRIVE HUD v0.5  —  ENGINE script  (goes in the HUD root prim, next to DriveHUD_Display)
+//  DRIVE HUD v0.6  —  ENGINE script  (goes in the HUD root prim, next to DriveHUD_Display)
 //
 //  The vehicle simulation. Works in ANY car by watching your avatar's motion;
 //  unlocks real collisions + hard enforcement when the car has DriveHUD_CarModule.
@@ -68,7 +68,8 @@ list car;   // current record
 
 // ---------- STATE ----------
 integer metric = FALSE;
-integer sport = FALSE;      // NORMAL / SPORT cluster theme
+integer sport = FALSE;      // NORMAL / SPORT drive mode (red sweep + label)
+integer themeMode = 0;      // 0 dark, 1 light, 2 auto (follows the SL sun), like 0BIDII's Auto/Dark/Light
 string  logUrl = "";
 key     carRoot = NULL_KEY;   // root prim of the car we're in
 string  carName = "";
@@ -138,13 +139,22 @@ loadCfg()
     v = llJsonGetValue(j, ["logurl"]);         if (v != JSON_INVALID) logUrl = v;
     v = llJsonGetValue(j, ["autopage"]);       if (v != JSON_INVALID) autoPage = (integer)v;
     v = llJsonGetValue(j, ["sport"]);          if (v != JSON_INVALID) sport = (integer)v;
+    v = llJsonGetValue(j, ["theme"]);          if (v != JSON_INVALID) themeMode = (integer)v;
     string e = llLinksetDataRead("events");
     if (e != "") events = llJson2List(e);
 }
 saveCfg()
 {
-    llLinksetDataWrite("cfg", llList2Json(JSON_OBJECT, ["metric", metric, "logurl", logUrl, "autopage", autoPage, "sport", sport]));
+    llLinksetDataWrite("cfg", llList2Json(JSON_OBJECT, ["metric", metric, "logurl", logUrl, "autopage", autoPage, "sport", sport, "theme", themeMode]));
 }
+
+integer isLight()
+{
+    if (themeMode == 1) return TRUE;
+    if (themeMode == 2) { vector sun = llGetSunDirection(); return sun.z > 0.0; }   // day in the sim → light
+    return FALSE;
+}
+string themeName() { return llList2String(["dark", "light", "auto"], themeMode); }
 
 // =====================================================================
 //  EVENTS + LOGGING
@@ -281,9 +291,11 @@ status()
 help()
 {
     string c = "/" + (string)CMD_CHANNEL + " ";
-    llOwnerSay("DRIVE HUD v0.5\n"
+    llOwnerSay("DRIVE HUD v0.6\n"
         + c + "setup | layout | scale 1.2      HUD build & size\n"
-        + c + "units | mode sport|normal        mph<->km/h, cluster theme\n"
+        + c + "units | mode sport|normal        mph<->km/h, drive mode\n"
+        + c + "theme dark|light|auto          0BIDII colors (auto follows the sun)\n"
+        + c + "sweeptest                       check the violet arcs line up\n"
         + c + "wp | wp clear | reset            waypoint, trip reset\n"
         + c + "status                          full car report\n"
         + c + "page [auto]                     center text: region <-> maintenance\n"
@@ -291,7 +303,7 @@ help()
         + c + "refuel 20 | tank 60             add liters / set tank size\n"
         + c + "log | logurl https://... | logurl off\n"
         + c + "newcar                          wipe this car's record\n"
-        + "Touch: mph label=units, arrow=waypoint, center text=page, panel=help, telltales=status");
+        + "Touch: mph label=units, arrow=waypoint, mode label=normal/sport, panel=help, tags/odometer=status");
 }
 
 // =====================================================================
@@ -563,7 +575,8 @@ update()
     llMessageLinked(LINK_THIS, LM_STATE,
         f1(mps) + "|" + (string)rpmFrac + "|" + (string)gearIdx + "|" + f1(hdg) + "|" + (string)arrow + "|" + f1(navM) + "|"
         + (string)msg + "|" + llDumpList2String(tl, ",") + "|" + f1(tempC) + "|" + (string)fuelFrac + "|" + (string)fuelC + "|"
-        + (string)dil + "|" + f1(odo) + "|" + (string)spdC + "|" + (string)engineOn + "|" + (string)metric + "|" + (string)sport + "|" + txt, "");
+        + (string)dil + "|" + f1(odo) + "|" + (string)spdC + "|" + (string)engineOn + "|" + (string)metric + "|" + (string)sport + "|"
+        + (string)isLight() + "|" + txt, "");
 
     lastMps = mps; lastVel = velRaw; lastHdg = hdg;
     if (mps < 0.1 && !seated) llSetTimerEvent(1.0); else llSetTimerEvent(TICK);
@@ -579,10 +592,11 @@ command(string m)
     list p = llParseString2List(m, [" "], []);
     string a = llToLower(llList2String(p, 0));
     string b = llToLower(llList2String(p, 1));
-    if      (a == "setup" || a == "layout") llMessageLinked(LINK_THIS, LM_CMD, a, "");
+    if      (a == "setup" || a == "layout" || a == "sweeptest") llMessageLinked(LINK_THIS, LM_CMD, a, "");
     else if (a == "scale")   { float s = (float)b; if (s < 0.3 || s > 3.0) { llOwnerSay("Scale 0.3 - 3.0"); return; } llMessageLinked(LINK_THIS, LM_CMD, "scale|" + (string)s, ""); }
     else if (a == "units")   { metric = !metric; saveCfg(); }
-    else if (a == "mode")    { sport = (b == "sport"); if (b == "") sport = !sport; saveCfg(); llOwnerSay("Cluster mode: " + llList2String(["NORMAL", "SPORT"], sport)); }
+    else if (a == "mode")    { sport = (b == "sport"); if (b == "") sport = !sport; saveCfg(); llOwnerSay("Drive mode: " + llList2String(["NORMAL", "SPORT"], sport)); }
+    else if (a == "theme")   { integer t = llListFindList(["dark", "light", "auto"], [b]); if (t < 0) t = (themeMode + 1) % 3; themeMode = t; saveCfg(); llOwnerSay("Theme: " + themeName() + llList2String(["", "  (needs dh_panel_*_light in the panel, else the panel stays dark)"], themeMode != 0)); }
     else if (a == "wp")      { if (b == "clear") { haveWP = FALSE; llOwnerSay("Waypoint cleared."); } else { wpGlobal = llGetRegionCorner() + llGetPos(); wpRegion = llGetRegionName(); haveWP = TRUE; wpSetAt = clock; llOwnerSay("Waypoint set."); } }
     else if (a == "reset")   { tripMeters = 0.0; llOwnerSay("Trip reset."); }
     else if (a == "page")    { if (b == "auto") { autoPage = !autoPage; saveCfg(); llOwnerSay("Auto page: " + (string)autoPage); } else page = !page; }
@@ -614,7 +628,7 @@ default
         startListens();
         llResetTime();
         llSetTimerEvent(TICK);
-        llOwnerSay("DRIVE HUD v0.5 engine online. /" + (string)CMD_CHANNEL + " help");
+        llOwnerSay("DRIVE HUD v0.6 engine online. /" + (string)CMD_CHANNEL + " help");
     }
     on_rez(integer p) { llResetScript(); }
     attach(key id)
@@ -637,6 +651,7 @@ default
         if (nm == "sunit")                 command("units");
         else if (nm == "region")           command("page");
         else if (nm == "root")             help();
+        else if (nm == "mode")             command("mode");
         else if (first == "n")             { if (haveWP) command("wp clear"); else command("wp"); }
         else if (llGetSubString(nm, 0, 1) == "tl" || first == "t") status();
     }
