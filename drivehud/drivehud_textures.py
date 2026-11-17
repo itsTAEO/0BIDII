@@ -54,8 +54,9 @@ NEEDLE_HALF = R + 12                     # needle prim half-size
 BAR_X0, BAR_X1 = 420, 620                # center bar (coolant)
 BAR_Y = (205,)
 # Link fuel gauge (link.html #fuel-gauge, viewBox 10 10 155.5 17.6), placed where the car icon was
-FG_K, FG_CX, FG_CY = 2.0, 512, 320      # px per Link unit, center of the viewBox on the panel
-def fg(x, y): return (FG_CX + (x - 87.75) * FG_K, FG_CY + (y - 18.8) * FG_K)
+FG_K, FG_CX, FG_CY = 2.0, 512, 320      # px per Link unit; FG_CX = where the half mark lands
+FG_MID = 100.05 + 3.4 / 2                # Link's half-tank mark (= middle of the 10 bars), lined up under the gear
+def fg(x, y): return (FG_CX + (x - FG_MID) * FG_K, FG_CY + (y - 18.8) * FG_K)
 FG_SEGS = [(50 + 10.5 * i, 20, 9, 5.6) for i in range(10)]          # x, y, w, h in Link units
 FG_SEG_X0, FG_SEG_X1 = 50, 153.5
 BAR_W = 5.0                              # bar stroke (0BIDII: 8px)
