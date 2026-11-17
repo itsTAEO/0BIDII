@@ -51,7 +51,8 @@ A0, A1 = -135, 135                       # 270° sweep, 7:30 → 4:30, clockwise
 REDLINE = 6.5                            # x1000 rpm, same as 0BIDII
 SWEEP_R, SWEEP_W = R - 3, 8.4            # sweep / redline band ring (0BIDII: R-4, 12px)
 NEEDLE_HALF = R + 12                     # needle prim half-size
-BAR_X0, BAR_X1 = 420, 620                # center bar (coolant)
+BAR_LEN = 180                            # center bar (coolant), centered on the gear line
+BAR_X0, BAR_X1 = 512 - BAR_LEN / 2, 512 + BAR_LEN / 2
 BAR_Y = (205,)
 # Link fuel gauge (link.html #fuel-gauge, viewBox 10 10 155.5 17.6), placed where the car icon was
 FG_K, FG_CX, FG_CY = 2.0, 512, 320      # px per Link unit; FG_CX = where the half mark lands
@@ -74,7 +75,7 @@ L("rneedle", *RG, 2 * NEEDLE_HALF, 2 * NEEDLE_HALF, "dh_needle")
 # center: big speed, right-aligned on x≈547 like 0BIDII's text-anchor:end, unit after it
 for i, x in enumerate((401, 459, 517)): L(f"s{i+1}", x, 110, 60, 121, "dh_bigdigits", 8, 2)
 L("sunit", 590, 141, 88, 22, "dh_labels", 4, 8)
-L("cbar", (BAR_X0 + BAR_X1) / 2, BAR_Y[0], 200, 25, "dh_hbar", 2, 16)
+L("cbar", (BAR_X0 + BAR_X1) / 2, BAR_Y[0], BAR_LEN, BAR_LEN / 8, "dh_hbar", 2, 16)
 L("gear", 512, 258, 44, 44, "dh_gears", 4, 4)
 # fuel: lit segments over the baked unlit ones, % readout to the left (Link: right-aligned at x=46)
 _sx0, _sy = fg(FG_SEG_X0, 22.8); _sx1, _ = fg(FG_SEG_X1, 22.8)
@@ -314,8 +315,8 @@ msgs.save(f"{OUT}/dh_msgs.png")
 #    The track itself is baked into the panel under it.
 # =====================================================================
 hbar = Image.new("RGBA", (1024, 1024), CLEAR); hd = ImageDraw.Draw(hbar)
-k = 512 / 200                                   # texture px per panel px (prim is 200 wide)
-x_l, x_r = (3 + 0) * k, (200 - 3) * k           # same end points as the baked track
+k = 512 / BAR_LEN                               # texture px per panel px (prim is BAR_LEN wide)
+x_l, x_r = 3 * k, (BAR_LEN - 3) * k             # same end points as the baked track
 rr = BAR_W * k / 2
 for lvl in range(32):
     x0, y0, _, _ = cell_box(lvl, 2, 512, 64)
