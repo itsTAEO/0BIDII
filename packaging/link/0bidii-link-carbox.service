@@ -1,0 +1,21 @@
+# Raspberry Pi in the car: reads its own USB ELM327 cable while you drive and pushes to the relay
+# over your phone's hotspot. Edit the two values below, then:
+#   sudo cp 0bidii-link-carbox.service /etc/systemd/system/ && sudo systemctl enable --now 0bidii-link-carbox
+[Unit]
+Description=0BIDII Link car box
+After=bluetooth.target network-online.target
+Wants=bluetooth.target network-online.target
+
+[Service]
+User=pi
+SupplementaryGroups=dialout
+Environment=RELAY=https://xnas2.YOUR-TAILNET.ts.net
+Environment=RELAY_KEY=PASTE_THE_RELAY_KEY
+# Its own USB ELM327 cable (keeps the Veepeak free); or bt:<MAC> to borrow the Veepeak
+Environment=ADAPTER=/dev/ttyUSB0
+ExecStart=/usr/bin/env 0bidii link serve --port ${ADAPTER} --push ${RELAY} --push-key ${RELAY_KEY}
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

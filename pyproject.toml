@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "0bidii"
+version = "0.10.0"
+description = "OBD-II live data, logging, safety-checked service tools, a Claude connector and 0BIDII Link (HondaLink-style phone app) for a 2023 Civic Si"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+dependencies = [
+    "pyserial>=3.5",
+    "rich>=13",
+    "mcp>=1.2",
+    "qrcode>=7",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+0bidii = "zerobidii.cli:main"
+
+[tool.setuptools]
+packages = ["zerobidii", "zerobidii.link"]
+
+[tool.setuptools.package-data]
+zerobidii = ["web/*.html", "web/*.png"]

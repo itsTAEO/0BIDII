@@ -1,0 +1,19 @@
+# XNAS2 (or any always-on Linux box): holds the car box's latest status for your phone.
+# Install: sudo cp 0bidii-link-relay.service /etc/systemd/system/ && sudo systemctl enable --now 0bidii-link-relay
+# Then make it reachable over HTTPS on your tailnet:  sudo tailscale serve --bg 8099
+[Unit]
+Description=0BIDII Link relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+ExecStart=/usr/bin/env 0bidii link relay --http-port 8099 --bind 127.0.0.1
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/YOUR_USER/0BIDII
+
+[Install]
+WantedBy=multi-user.target

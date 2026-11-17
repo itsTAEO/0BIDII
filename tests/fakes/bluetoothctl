@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Fake BlueZ bluetoothctl for tests: one VEEPEAK adapter (PIN 1234) and a pair of headphones."""
+import os, sys, time
+STATE = os.environ.get("FAKE_BT_STATE", "/tmp/fake_bt_paired")
+VEE, PHONES = "00:1D:A5:68:98:8B", "AA:BB:CC:DD:EE:FF"
+C = "\x1b[0;92m"; R = "\x1b[0m"
+args = sys.argv[1:]
+paired = os.path.exists(STATE)
+
+def out(s, end="\n"):
+    sys.stdout.write(s + end); sys.stdout.flush()
+
+if args[:1] == ["--timeout"]:
+    secs = float(args[1]); args = args[2:]
+if args == ["power", "on"]:
+    out("Changing power on succeeded"); sys.exit(0)
+if args == ["devices"]:
+    out(f"Device {VEE} VEEPEAK"); out(f"Device {PHONES} Mateo's Headphones"); sys.exit(0)
+if args in (["devices", "Paired"], ["paired-devices"]):
+    if paired: out(f"Device {VEE} VEEPEAK")
+    sys.exit(0)
+if args == ["scan", "on"]:
+    out("Discovery started"); out(f"[{C}CHG{R}] Controller 11:22:33:44:55:66 Discovering: yes")
+    time.sleep(0.4); out(f"[{C}NEW{R}] Device {PHONES} {PHONES.replace(':','-')}")
+    time.sleep(0.4); out(f"[{C}NEW{R}] Device {VEE} VEEPEAK")
+    time.sleep(0.3); out(f"[{C}CHG{R}] Device {PHONES} Name: Mateo's Headphones")
+    sys.exit(0)
+if not args:  # interactive mode
+    pending = None
+    for line in sys.stdin:
+        cmd = line.strip()
+        if pending:
+            if cmd == "1234":
+                open(STATE, "w").close(); out("[CHG] Device %s Paired: yes" % pending); out("Pairing successful")
+            else:
+                out("Failed to pair: org.bluez.Error.AuthenticationFailed")
+            pending = None; continue
+        if cmd.startswith("pair "):
+            mac = cmd.split()[1]
+            out(f"Attempting to pair with {mac}")
+            if mac != VEE: out("Device %s not available" % mac); continue
+            if paired: out("Failed to pair: org.bluez.Error.AlreadyExists"); continue
+            time.sleep(0.3); out(f"{C}[agent]{R} Enter PIN code: ", end=""); pending = mac
+        elif cmd.startswith("trust "):
+            out(f"Changing {cmd.split()[1]} trust succeeded")
+        elif cmd == "quit":
+            break
+        else:
+            out(f"{cmd} ok")
+    sys.exit(0)
+out("Invalid command"); sys.exit(1)
