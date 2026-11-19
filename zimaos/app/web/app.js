@@ -139,9 +139,12 @@
   function connect(showAll) {
     if (!elm) return;
     if (elm.connected) return;
+    // requestDevice must be the very first thing the tap does (Bluefy is strict about this),
+    // so start it before touching the screen.
+    let picking;
+    try { picking = elm.pick(showAll); } catch (e) { picking = Promise.reject(e); }
     setLive("busy", "Pick your adapter…");
-    // requestDevice must run inside the tap, so nothing async before pick()
-    elm.pick(showAll)
+    picking
       .then(() => elm.open((m) => setLive("busy", m)))
       .then((info) => {
         S.live.name = info.name || "Adapter";
@@ -154,8 +157,11 @@
       })
       .catch((e) => {
         elm.close();
-        if (e && e.name === "NotFoundError") setLive("offline");
-        else setLive("error", (e && e.message) || "Couldn't connect");
+        const d = OBD.describeBleError(e);
+        try { console.warn("[0BIDII] connect failed", e); } catch (_) {}
+        if (d.cancelled) { setLive("offline"); return; }
+        S.live.hint = d.hint || (showAll ? "" : "Try \u201cShow all Bluetooth devices\u201d below.");
+        setLive("error", d.raw);
       });
   }
   if (elm) elm.addEventListener("disconnected", () => { endTrip(); setLive("offline", "Adapter disconnected"); });
@@ -335,6 +341,7 @@
       top = `<div class="card connect-card">
         <b style="font-size:17px">${L.state === "busy" ? esc(L.msg || "Connecting…") : "Plug in the Veepeak, ignition on"}</b>
         <p class="muted small">${L.state === "error" ? esc(L.msg) : "Trips record automatically and sync to XNAS2 when there's signal."}</p>
+        ${L.state === "error" && L.hint ? `<div class="note warn small" style="margin:6px 0 10px">${esc(L.hint)}</div>` : ""}
         <button class="btn primary block" id="btnConnect" ${L.state === "busy" ? "disabled" : ""}>${ICON.bt} Connect adapter</button>
         <button class="btn ghost block small" id="btnConnectAll" style="margin-top:8px" ${L.state === "busy" ? "disabled" : ""}>Don't see it? Show all Bluetooth devices</button>
       </div>`;

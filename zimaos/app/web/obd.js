@@ -8,10 +8,11 @@
   "use strict";
 
   // GATT services used by ELM327 BLE adapters (Veepeak OBDCheck BLE/BLE+, vLinker, OBDLink CX, clones)
+  // Full 128-bit strings only: Bluefy (iPhone) is pickier than Chrome about short numeric UUIDs.
+  const uuid16 = (n) => "0000" + n.toString(16).padStart(4, "0") + "-0000-1000-8000-00805f9b34fb";
   const SERVICES = [
-    0xfff0, 0xffe0, 0x18f0,
+    uuid16(0xfff0), uuid16(0xffe0), uuid16(0x18f0),
     "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
-    "0000fff0-0000-1000-8000-00805f9b34fb",
   ];
   const NAME_PREFIXES = ["VEEPEAK", "Veepeak", "OBD", "OBDII", "OBDBLE", "vLink", "IOS-Vlink", "Android-Vlink", "OBDLink", "V-LINK"];
 
@@ -150,6 +151,29 @@
 
   // ------------------------------------------------------------ BLE link
 
+  // Turn whatever a browser rejects with into something a human can act on.
+  // Bluefy sometimes rejects with a bare string or an Error with no message, which used to
+  // show up as a useless "Couldn't connect".
+  function describeBleError(e) {
+    const name = (e && e.name) || "";
+    let msg = (e && e.message) || (typeof e === "string" ? e : "");
+    if (!msg && e && typeof e === "object") { try { msg = JSON.stringify(e); } catch (_) { msg = ""; } if (msg === "{}") msg = ""; }
+    if (!msg && e != null && typeof e !== "object" && e !== "") msg = String(e);
+    if (!msg) msg = "The browser gave no error details";
+    const raw = name && !msg.startsWith(name) ? `${name}: ${msg}` : msg;
+    const m = raw.toLowerCase();
+    let hint = "";
+    if (name === "SecurityError" || m.includes("gesture") || m.includes("user activation"))
+      hint = "The browser blocked the request. Tap the button again.";
+    else if (m.includes("not available") || m.includes("unauthorized") || m.includes("permission") || m.includes("powered off") || m.includes("bluetooth is off"))
+      hint = "Bluefy can't use Bluetooth. Check iOS Settings → Privacy & Security → Bluetooth → Bluefy, and that Bluetooth is on.";
+    else if (name === "NetworkError" || m.includes("gatt") || m.includes("connection"))
+      hint = "Found it but couldn't connect. Force-quit any other OBD app (it may be holding the adapter), then try again.";
+    else if (name === "TypeError" || name === "NotSupportedError")
+      hint = "This browser didn't like the search filter. Try \u201cShow all Bluetooth devices\u201d.";
+    return { name, raw, hint, cancelled: name === "NotFoundError" && /cancel/.test(m) };
+  }
+
   class ElmLink extends EventTarget {
     constructor() {
       super();
@@ -172,7 +196,7 @@
     async pick(showAll) {
       const opts = showAll
         ? { acceptAllDevices: true, optionalServices: SERVICES }
-        : { filters: [...NAME_PREFIXES.map((namePrefix) => ({ namePrefix })), { services: [0xfff0] }, { services: [0xffe0] }],
+        : { filters: [...NAME_PREFIXES.map((namePrefix) => ({ namePrefix })), { services: [uuid16(0xfff0)] }, { services: [uuid16(0xffe0)] }],
             optionalServices: SERVICES };
       this.device = await navigator.bluetooth.requestDevice(opts);
       return this.device;
@@ -296,5 +320,5 @@
     }
   }
 
-  return { SERVICES, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
+  return { SERVICES, describeBleError, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
 });

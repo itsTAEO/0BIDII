@@ -43,3 +43,32 @@ test("odometer PID A6", () => {
   // 0x0004E200 = 320000 -> 32000.0 km -> ~19884 mi
   assert.equal(Math.round(OBD.decodePid("41A60004E200", "A6")), 19884);
 });
+
+test("BLE options use full 128-bit UUIDs only (Bluefy-safe)", async () => {
+  let got;
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { bluetooth: { requestDevice: async (o) => { got = o; return { name: "VEEPEAK" }; } } } });
+  const link = new OBD.ElmLink();
+  for (const all of [false, true]) {
+    await link.pick(all);
+    const uuids = [...(got.optionalServices || []), ...((got.filters || []).flatMap((f) => f.services || []))];
+    assert.ok(uuids.length > 0);
+    for (const u of uuids) assert.match(u, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  }
+  if (prev) Object.defineProperty(globalThis, "navigator", prev); else delete globalThis.navigator;
+});
+
+test("connect errors are never blank", () => {
+  const d = OBD.describeBleError;
+  assert.ok(d(undefined).raw.length > 0);
+  assert.ok(d("").raw.length > 0);
+  assert.equal(d("Bluetooth unauthorized").raw, "Bluetooth unauthorized");
+  assert.match(d("Bluetooth unauthorized").hint, /Settings/);
+  const ex = Object.assign(new Error(""), { name: "SecurityError" });
+  assert.match(d(ex).raw, /SecurityError/);
+  assert.equal(d(Object.assign(new Error("User cancelled the requestDevice() chooser."), { name: "NotFoundError" })).cancelled, true);
+  const na = d(Object.assign(new Error("Bluetooth adapter not available."), { name: "NotFoundError" }));
+  assert.equal(na.cancelled, false);
+  assert.match(na.hint, /Bluefy/);
+  assert.match(d(Object.assign(new Error("GATT Server is disconnected."), { name: "NetworkError" })).hint, /other OBD app/);
+});
