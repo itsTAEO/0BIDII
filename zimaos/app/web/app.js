@@ -382,6 +382,8 @@
     if (v.boost != null) {
       $("#dBoost").textContent = v.boost >= 0 ? `${v.boost.toFixed(1)} psi` : `${(v.boost * 2.036).toFixed(1)} inHg`;
       $("#dBoostBar").style.width = Math.max(0, Math.min(100, (v.boost / 22) * 100)) + "%";
+    } else if (S.live.state === "live" && S.live.supported.length && !pidFor("map")) {
+      $("#dBoost").textContent = "car doesn't report it";
     }
     for (const [k, , , d, warn] of TILES) {
       const el = $("#t_" + k);

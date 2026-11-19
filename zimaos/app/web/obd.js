@@ -42,6 +42,9 @@
     "A6": ["odometer", 4, (b) => (((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3]) / 10 * KMH_TO_MPH, "Odometer"],
   };
 
+  // Readings worth asking for directly when the supported-PID bitmaps leave them out.
+  const PROBE = ["0B", "33", "2F", "A6", "42", "0D", "0C"];
+
   const ERRORS = ["NO DATA", "ERROR", "UNABLE TO CONNECT", "STOPPED", "CAN ERROR", "BUS INIT", "BUS BUSY",
     "FB ERROR", "DATA ERROR", "BUFFER FULL", "LV RESET", "ACT ALERT", "?"];
 
@@ -110,15 +113,25 @@
   }
 
   // Supported-PID bitmap from 0100/0120/...; returns list of hex pids.
+  // Supported-PID bitmap from a 01 00/20/40… reply. Several modules answer that request at once
+  // (on Hondas the engine ECU and the transmission both do), and with headers off we can't tell
+  // which line is which, so take the union of every module's bitmap. Using only the first line
+  // meant a transmission that answered first hid boost, fuel and the odometer from the engine.
   function supportedFrom(raw, base) {
-    const b = pidBytes(raw, base);
-    if (!b || b.length < 4) return [];
+    const want = "41" + base.toUpperCase();
     const start = parseInt(base, 16);
-    const out = [];
-    for (let i = 0; i < 32; i++) {
-      if (b[i >> 3] & (0x80 >> (i & 7))) out.push((start + i + 1).toString(16).toUpperCase().padStart(2, "0"));
+    const out = new Set();
+    for (const msg of messages(raw)) {
+      const i = msg.indexOf(want);
+      if (i === -1 || i % 2) continue;
+      const hex = msg.slice(i + want.length, i + want.length + 8);
+      if (hex.length < 8) continue;
+      const b = [0, 2, 4, 6].map((j) => parseInt(hex.slice(j, j + 2), 16));
+      for (let k = 0; k < 32; k++) {
+        if (b[k >> 3] & (0x80 >> (k & 7))) out.add((start + k + 1).toString(16).toUpperCase().padStart(2, "0"));
+      }
     }
-    return out;
+    return [...out];
   }
 
   function dtcCode(hex4) {
@@ -244,6 +257,13 @@
         if (!this.supported.has(base)) break;
         const more = await this.cmd("01" + base, 3000).catch(() => "");
         supportedFrom(more, base).forEach((p) => this.supported.add(p));
+      }
+      // Ask directly for the readings the dash is built around, even if no bitmap listed them.
+      // Some cars under-report, and a reply is the only proof that counts.
+      for (const pid of PROBE) {
+        if (this.supported.has(pid)) continue;
+        const v = decodePid(await this.cmd("01" + pid, 3000).catch(() => ""), pid);
+        if (v != null) this.supported.add(pid);
       }
       const dp = await this.cmd("ATDPN", 2000).catch(() => "");
       const proto = (dp.match(/A?([0-9A-C])\s*$/m) || [])[1];
