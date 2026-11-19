@@ -384,6 +384,10 @@ pip install ".[test]" && pytest     # 68 tests, all against the simulator
 python3 packaging/flatpak/update_deps.py   # re-pin Flatpak deps after changing versions
 ```
 
+## ZimaOS version (XNAS2)
+
+[`zimaos/`](zimaos/) is the self-hosted web version: Dash, Link, Log, Trips and Setup in one page, served from XNAS2 and opened from the phone (live Bluetooth dash in **Bluefy** on iPhone). Setup, HTTPS via Tailscale, and updating are in [`zimaos/README.md`](zimaos/README.md).
+
 ## Side project: DriveHUD (Second Life)
 
 [`drivehud/`](drivehud/) is a separate project: a driver's HUD for SL roleplay sims, with diagnostics for roleplay mechanics. It has nothing to do with the car app's code.
