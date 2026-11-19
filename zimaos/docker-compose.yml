@@ -1,0 +1,59 @@
+# 0BIDII for ZimaOS — paste into: App Store → "+" → Install a customized app → Import → Docker Compose
+# Expects the app files at /DATA/AppData/0bidii/app (see README). Data lives in /DATA/AppData/0bidii/data.
+name: 0bidii
+services:
+  0bidii:
+    image: python:3.12-alpine
+    container_name: 0bidii
+    restart: unless-stopped
+    command: ["python", "-u", "/app/server.py"]
+    environment:
+      OBIDII_DATA: /data
+      OBIDII_PASSWORD: ""          # optional: set one to require a login
+    ports:
+      - "8780:8780"                # web app (HTTP)
+      - "8781:8781"                # HTTPS, only used if you add a cert (see README)
+    volumes:
+      - /DATA/AppData/0bidii/app:/app:ro
+      - /DATA/AppData/0bidii/data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/status', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    x-casaos:
+      envs:
+        - container: OBIDII_PASSWORD
+          description:
+            en_us: Optional password for the web app (blank = no login)
+      ports:
+        - container: "8780"
+          description:
+            en_us: Web app
+        - container: "8781"
+          description:
+            en_us: HTTPS (needs cert.pem + key.pem in data/tls)
+      volumes:
+        - container: /app
+          description:
+            en_us: 0BIDII app files
+        - container: /data
+          description:
+            en_us: Database, receipts and settings (back this up)
+
+x-casaos:
+  architectures: [amd64, arm64]
+  main: 0bidii
+  author: Mateo
+  developer: Mateo
+  category: Utilities
+  title:
+    en_us: 0BIDII
+  tagline:
+    en_us: Civic Si dash, Link and maintenance log
+  description:
+    en_us: Self-hosted OBD dashboard, HondaLink-style car status, trip logging and a maintenance log with receipts and Markdown export.
+  icon: http://xnas2.local:8780/icons/icon-512.png
+  index: /
+  port_map: "8780"
+  scheme: http
