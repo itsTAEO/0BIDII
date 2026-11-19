@@ -72,3 +72,15 @@ test("connect errors are never blank", () => {
   assert.match(na.hint, /Bluefy/);
   assert.match(d(Object.assign(new Error("GATT Server is disconnected."), { name: "NetworkError" })).hint, /other OBD app/);
 });
+
+test("supported PIDs are the union of every module that answers", () => {
+  // Transmission (few PIDs, no 0B/2F) answers before the engine ECU. Headers off, like the app.
+  const tcm = "4100" + "88180000";   // 01 05 0C 0D
+  const ecm = "4100" + "BE3FA813";   // engine: includes 0B (MAP)
+  const s = OBD.supportedFrom(`${tcm}\r${ecm}\r\r>`, "00");
+  assert.ok(s.includes("0B"), "MAP from the engine ECU must survive");
+  assert.ok(s.includes("0C") && s.includes("0D"));
+  const s2 = OBD.supportedFrom("4120 00 00 00 01\r4120 00 02 00 01\r", "20");
+  assert.ok(s2.includes("2F"), "fuel level from the second module");
+  assert.ok(s2.includes("40"));
+});
