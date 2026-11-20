@@ -84,3 +84,21 @@ test("supported PIDs are the union of every module that answers", () => {
   assert.ok(s2.includes("2F"), "fuel level from the second module");
   assert.ok(s2.includes("40"));
 });
+
+test("lambda PIDs decode (wideband 34, narrow 24, commanded 44)", () => {
+  assert.equal(Math.round(OBD.decodePid("4134 80 00 80 00", "34") * 1000) / 1000, 1);
+  assert.equal(Math.round(OBD.decodePid("4124 66 66 00 00", "24") * 100) / 100, 0.8);
+  assert.equal(Math.round(OBD.decodePid("4144 80 00", "44") * 1000) / 1000, 1);
+});
+
+test("mode 06 misfire counters per cylinder", () => {
+  // Cyl 1: this drive 3, average 1. Multi-frame like the ELM prints it.
+  const raw = "012\r0:46A20B240001\r1:0000FFFFA20C24\r2:00030000FFFF00\r>";
+  const recs = OBD.mode06Records(raw, "A2");
+  assert.equal(recs.length, 2);
+  assert.deepEqual([recs[0].tid, recs[0].value, recs[1].tid, recs[1].value], [0x0b, 1, 0x0c, 3]);
+  const m = OBD.misfiresFrom({ A2: recs, A3: OBD.mode06Records("46A30B2400000000FFFFA30C2400000000FFFF", "A3") });
+  assert.deepEqual(m, [{ cyl: 1, current: 3, average: 1 }, { cyl: 2, current: 0, average: 0 }]);
+  const sup = OBD.supportedFrom("46A0 7F 80 00 01", "A0", "46");
+  assert.ok(["A2", "A3", "A4", "A5"].every((x) => sup.includes(x)));
+});

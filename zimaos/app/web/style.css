@@ -15,6 +15,8 @@
   --tabs-h: 64px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
   color-scheme: dark;
 }
@@ -225,3 +227,42 @@ canvas.chart { width: 100%; height: 120px; display: block; }
 html[data-theme="light"] .login img { filter: invert(1); }
 .progress { height: 4px; background: var(--panel-2); border-radius: 9px; overflow: hidden; margin-top: 8px; }
 .progress b { display: block; height: 100%; background: var(--red); width: 0; transition: width .2s; }
+
+/* ---------------------------------------------------------------- portrait / landscape
+   Portrait (default): cluster on top, readings below, tabs along the bottom.
+   Phone landscape: cluster left, readings right, slimmer header and tabs, and room for the
+   notch / Dynamic Island on whichever side it ends up. */
+main { padding-left: max(16px, var(--safe-l)); padding-right: max(16px, var(--safe-r)); }
+.top { padding-left: max(16px, var(--safe-l)); padding-right: max(16px, var(--safe-r)); }
+.tabs { padding-left: var(--safe-l); padding-right: var(--safe-r); }
+
+@media (orientation: portrait) and (max-width: 380px) {
+  .speed { font-size: 64px; }
+  .tile .v { font-size: 21px; }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  :root { --tabs-h: 48px; }
+  .top { padding-top: calc(6px + var(--safe-t)); padding-bottom: 6px; }
+  .mark { height: 20px; }
+  .tabs button { flex-direction: row; gap: 6px; font-size: 12px; }
+  .tabs svg { width: 20px; height: 20px; }
+  main { max-width: none; padding-top: 10px; }
+
+  .dash { display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .dash-gauges { position: sticky; top: 52px; }
+  .cluster { padding: 0 4px; }
+  /* keep the whole tach on screen: limit its height to the space between header and tabs */
+  .tach { max-height: calc(100dvh - 52px - var(--tabs-h) - var(--safe-b) - 70px); width: auto; margin: 0 auto; }
+  .speed { font-size: 52px; letter-spacing: -1px; }
+  .rpm-read { margin-top: 4px; font-size: 12px; }
+  .boost { margin: 4px 4px 0; padding: 10px 12px; }
+  .dash-data .g3-wide { grid-template-columns: repeat(3, 1fr); }
+  .tile { min-height: 58px; padding: 8px 10px; }
+  .tile .v { font-size: 20px; }
+  .connect-card { margin-bottom: 10px; }
+
+  /* forms: two columns so Setup and Log don't turn into a long scroll */
+  form.card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+  form.card > *:not(label.f) { grid-column: 1 / -1; }
+}

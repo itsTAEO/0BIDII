@@ -150,6 +150,7 @@
         S.live.name = info.name || "Adapter";
         S.live.supported = info.supported;
         S.live.v = {};
+        S.live.misfires = null; S.live.misfireOk = null; S.live.misfireAt = 0;
         trip = { key: newKey(), started: new Date().toISOString(), samples: [] };
         setLive("live");
         toast("Connected to " + S.live.name);
@@ -179,7 +180,9 @@
   }
 
   const FAST = ["0C", "0D", "0B", "11", "04"];
-  const SLOW = ["05", "0F", "2F", "42", "10", "5C", "46", "06", "07", "0E", "A6", "01", "33"];
+  const SLOW = ["05", "0F", "34", "24", "2F", "42", "10", "5C", "06", "07", "44", "0E", "46", "A6", "01", "33"];
+  const AFR_STOICH = 14.7; // gasoline; lambda is the honest number, AFR is lambda × 14.7
+  const MISFIRE_EVERY_MS = 30000;
   const SNAP_KEYS = { fuel: "fuel", voltage: "voltage", coolant: "coolant", odometer: "odometer", oil_temp: "oil_temp", ambient: "ambient" };
 
   async function pollLoop() {
@@ -211,8 +214,18 @@
           if (++fails > 8) { toast("Lost the adapter", true); await disconnect(); return; }
         }
       }
+      if (S.live.misfireOk !== false && Date.now() - (S.live.misfireAt || 0) > MISFIRE_EVERY_MS) {
+        S.live.misfireAt = Date.now();
+        try {
+          const m = await elm.readMisfires();
+          if (m) S.live.misfires = m;
+          else if (S.live.misfireOk == null) S.live.misfireOk = false; // car doesn't offer them; stop asking
+          if (m) S.live.misfireOk = true;
+        } catch (_) {}
+      }
       const v = S.live.v;
       if (v.map != null) v.boost = (v.map - (v.baro || 101.3)) * OBD.KPA_TO_PSI;
+      if (v.lambda != null) v.afr = v.lambda * AFR_STOICH;
       if (S.tab === "dash") updateDash();
       recordSample();
       if (!sup.size) await new Promise((r) => setTimeout(r, 500));
@@ -224,7 +237,7 @@
     if (!trip || now - lastSample < 1000) return;
     lastSample = now;
     const s = { ts: now };
-    for (const k of ["rpm", "speed", "boost", "map", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage", "oil_temp", "stft", "ltft", "timing"]) {
+    for (const k of ["rpm", "speed", "boost", "map", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage", "oil_temp", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd"]) {
       const val = S.live.v[k];
       if (val != null && isFinite(val)) s[k] = Math.round(val * 100) / 100;
     }
@@ -320,8 +333,11 @@
     ["fuel", "Fuel", "%", 0, (v) => (v < 12 ? "warn" : "")],
     ["maf", "MAF", "g/s", 1],
     ["oil_temp", "Oil temp", "°F", 0, (v) => (v > 260 ? "hot" : "")],
-    ["stft", "Short trim", "%", 1],
-    ["ltft", "Long trim", "%", 1],
+    ["stft", "Short trim", "%", 1, (v) => (Math.abs(v) > 10 ? "warn" : "")],
+    ["ltft", "Long trim", "%", 1, (v) => (Math.abs(v) > 10 ? "warn" : "")],
+    ["lambda", "Lambda", "λ", 2],
+    ["afr", "AFR", ":1", 1],
+    ["lambda_cmd", "Target", "λ", 2],
     ["timing", "Timing", "°", 1],
     ["ambient", "Outside", "°F", 0],
   ];
@@ -349,6 +365,7 @@
     const tiles = TILES.filter(([k]) => !live || L.supported.length === 0 || L.v[k] != null || pidFor(k))
       .map(([k, label, unit]) => `<div class="tile" id="t_${k}"><div class="k">${label}</div><div class="v num"><span>—</span><small>${unit}</small></div></div>`).join("");
     $("#view").innerHTML = `${top}
+      <div class="dash"><div class="dash-gauges">
       <div class="cluster" style="${live ? "" : "opacity:.45"}">${tachSvg()}
         <div class="center"><div class="speed num" id="dSpeed">0</div><div class="speed-u">MPH</div><div class="rpm-read num" id="dRpm">— rpm</div></div>
       </div>
@@ -356,7 +373,10 @@
         <div class="row spread small"><b>BOOST</b><span class="num" id="dBoost">— psi</span></div>
         <div class="bar red" style="margin-top:8px"><b id="dBoostBar" style="width:0"></b></div>
       </div>
+      </div><div class="dash-data">
       <div class="grid g3 g3-wide">${tiles}</div>
+      ${live ? `<div class="card" id="misfireCard" style="margin-top:12px"></div>` : ""}
+      </div></div>
       ${live ? `<div class="row spread" style="margin-top:16px"><span class="small muted">● Recording trip · ${esc(L.name)}</span>
         <button class="btn ghost small" id="btnDisconnect">Disconnect</button></div>` : ""}
       ${queue().length ? `<p class="small muted">${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} samples waiting to sync.</p>` : ""}`;
@@ -366,6 +386,7 @@
     if (live) updateDash();
   }
   function pidFor(key) {
+    if (key === "afr") key = "lambda"; // worked out from lambda
     return Object.entries(OBD.PIDS).some(([pid, d]) => d[0] === key && S.live.supported.includes(pid));
   }
   function updateDash() {
@@ -391,6 +412,20 @@
       $("span", el).textContent = fix(v[k], d);
       el.className = "tile " + (warn ? warn(v[k]) : "");
     }
+    renderMisfires();
+  }
+  function renderMisfires() {
+    const el = $("#misfireCard");
+    if (!el) return;
+    const m = S.live.misfires;
+    if (S.live.misfireOk === false) { el.innerHTML = `<div class="row spread small"><b>MISFIRES</b><span class="muted">car doesn't report them</span></div>`; return; }
+    if (!m) { el.innerHTML = `<div class="row spread small"><b>MISFIRES</b><span class="muted">reading…</span></div>`; return; }
+    const total = m.reduce((a, c) => a + (c.current || 0), 0);
+    el.innerHTML = `<div class="row spread small"><b>MISFIRES</b><span class="${total ? "" : "muted"}">${total ? total + " this drive" : "none this drive"}</span></div>
+      <div class="grid" style="grid-template-columns:repeat(${Math.min(m.length, 6)},1fr);gap:8px;margin-top:10px">${m.map((c) => `
+        <div class="tile ${c.current ? "hot" : ""}" style="text-align:center"><div class="k">Cyl ${c.cyl}</div><div class="v num"><span>${c.current ?? "—"}</span></div>
+        <div class="small faint">avg ${c.average ?? "—"}</div></div>`).join("")}</div>
+      <p class="small faint" style="margin:8px 0 0">From the engine's own misfire monitor (updates every 30 s). "avg" is its rolling average over recent drives.</p>`;
   }
 
   // ------------------------------------------------------------ LINK

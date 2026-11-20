@@ -1,6 +1,6 @@
 // 0BIDII service worker: keeps the app shell available in the car with no signal.
 // API calls always go to the network; the page queues telemetry itself when offline.
-const CACHE = "0bidii-shell-v4";
+const CACHE = "0bidii-shell-v6";
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/obd.js", "/manifest.webmanifest",
   "/icons/logo-mark.svg", "/icons/logo-bg.svg", "/icons/icon-180.png", "/icons/icon-192.png"];
 

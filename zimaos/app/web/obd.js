@@ -34,16 +34,20 @@
     "0F": ["iat", 1, (b) => cToF(b[0] - 40), "Intake air"],
     "10": ["maf", 2, (b) => (b[0] * 256 + b[1]) / 100, "MAF"],
     "11": ["throttle", 1, (b) => (b[0] * 100) / 255, "Throttle"],
+    // Upstream O2 (bank 1 sensor 1) as lambda. Wideband cars answer 34 (current type), others 24.
+    "24": ["lambda", 4, (b) => ((b[0] * 256 + b[1]) * 2) / 65536, "Lambda (O2 S1)"],
     "2F": ["fuel", 1, (b) => (b[0] * 100) / 255, "Fuel level"],
     "33": ["baro", 1, (b) => b[0], "Barometric (kPa)"],
+    "34": ["lambda", 4, (b) => ((b[0] * 256 + b[1]) * 2) / 65536, "Lambda (wideband S1)"],
     "42": ["voltage", 2, (b) => (b[0] * 256 + b[1]) / 1000, "Module voltage"],
+    "44": ["lambda_cmd", 2, (b) => ((b[0] * 256 + b[1]) * 2) / 65536, "Commanded lambda"],
     "46": ["ambient", 1, (b) => cToF(b[0] - 40), "Ambient"],
     "5C": ["oil_temp", 1, (b) => cToF(b[0] - 40), "Oil temp"],
     "A6": ["odometer", 4, (b) => (((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3]) / 10 * KMH_TO_MPH, "Odometer"],
   };
 
   // Readings worth asking for directly when the supported-PID bitmaps leave them out.
-  const PROBE = ["0B", "33", "2F", "A6", "42", "0D", "0C"];
+  const PROBE = ["0B", "33", "2F", "A6", "42", "0D", "0C", "34", "24", "44"];
 
   const ERRORS = ["NO DATA", "ERROR", "UNABLE TO CONNECT", "STOPPED", "CAN ERROR", "BUS INIT", "BUS BUSY",
     "FB ERROR", "DATA ERROR", "BUFFER FULL", "LV RESET", "ACT ALERT", "?"];
@@ -117,8 +121,8 @@
   // (on Hondas the engine ECU and the transmission both do), and with headers off we can't tell
   // which line is which, so take the union of every module's bitmap. Using only the first line
   // meant a transmission that answered first hid boost, fuel and the odometer from the engine.
-  function supportedFrom(raw, base) {
-    const want = "41" + base.toUpperCase();
+  function supportedFrom(raw, base, sid = "41") {
+    const want = sid + base.toUpperCase();
     const start = parseInt(base, 16);
     const out = new Set();
     for (const msg of messages(raw)) {
@@ -132,6 +136,40 @@
       }
     }
     return [...out];
+  }
+
+  // Mode 06 (on-board monitor results), CAN format: 46 then repeating 9-byte records
+  // [MID TID UASID value(2) min(2) max(2)]. Returns [{tid, unit, value, min, max}] for one MID.
+  function mode06Records(raw, mid) {
+    mid = mid.toUpperCase();
+    const want = "46" + mid;
+    for (const msg of messages(raw)) {
+      const i = msg.indexOf(want);
+      if (i === -1 || i % 2) continue;
+      const hex = msg.slice(i + 2);
+      const recs = [];
+      for (let j = 0; j + 18 <= hex.length; j += 18) {
+        if (hex.slice(j, j + 2) !== mid) break;
+        const b = (n) => parseInt(hex.slice(j + n * 2, j + n * 2 + 2), 16);
+        recs.push({ tid: b(1), unit: b(2), value: b(3) * 256 + b(4), min: b(5) * 256 + b(6), max: b(7) * 256 + b(8) });
+      }
+      if (recs.length) return recs;
+    }
+    return null;
+  }
+
+  // Per-cylinder misfire counts from mode 06 MIDs A2.. (cylinder 1..). TID 0C = this/last drive,
+  // TID 0B = average over the last 10 drives (EWMA). Returns [{cyl, current, average}].
+  function misfiresFrom(byMid) {
+    const out = [];
+    for (let n = 1; n <= 12; n++) {
+      const recs = byMid[(0xa1 + n).toString(16).toUpperCase()];
+      if (!recs) continue;
+      const cur = recs.find((r) => r.tid === 0x0c);
+      const avg = recs.find((r) => r.tid === 0x0b);
+      out.push({ cyl: n, current: cur ? cur.value : null, average: avg ? avg.value : null });
+    }
+    return out;
   }
 
   function dtcCode(hex4) {
@@ -328,6 +366,21 @@
       return { mil: st ? st.mil : null, count: st ? st.dtc_count : stored.length, codes: stored, pending };
     }
 
+    // Mode 06 misfire counters (CAN only). Null when the car doesn't offer them.
+    async readMisfires() {
+      if (!this.isCan) return null;
+      if (!this.mids) this.mids = new Set(supportedFrom(await this.cmd("06A0", 3000).catch(() => ""), "A0", "46"));
+      const byMid = {};
+      for (let n = 1; n <= 12; n++) {
+        const mid = (0xa1 + n).toString(16).toUpperCase();
+        if (!this.mids.has(mid)) continue;
+        const recs = mode06Records(await this.cmd("06" + mid, 3000).catch(() => ""), mid);
+        if (recs) byMid[mid] = recs;
+      }
+      const cyls = misfiresFrom(byMid);
+      return cyls.length ? cyls : null;
+    }
+
     async clearCodes() {
       const r = await this.cmd("04", 8000);
       if (!lines(r).some((l) => l.replace(/\s/g, "").startsWith("44"))) throw new Error("The car didn't confirm the clear (" + (lines(r)[0] || "no reply") + ")");
@@ -340,5 +393,5 @@
     }
   }
 
-  return { SERVICES, describeBleError, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
+  return { SERVICES, describeBleError, mode06Records, misfiresFrom, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
 });
