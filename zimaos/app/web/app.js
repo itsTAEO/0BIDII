@@ -150,6 +150,7 @@
         S.live.name = info.name || "Adapter";
         S.live.supported = info.supported;
         S.live.v = {};
+        S.live.misfires = null; S.live.misfireOk = null; S.live.misfireAt = 0;
         trip = { key: newKey(), started: new Date().toISOString(), samples: [] };
         setLive("live");
         toast("Connected to " + S.live.name);
@@ -179,7 +180,9 @@
   }
 
   const FAST = ["0C", "0D", "0B", "11", "04"];
-  const SLOW = ["05", "0F", "2F", "42", "10", "5C", "46", "06", "07", "0E", "A6", "01", "33"];
+  const SLOW = ["05", "0F", "34", "24", "2F", "42", "10", "5C", "06", "07", "44", "0E", "46", "A6", "01", "33"];
+  const AFR_STOICH = 14.7; // gasoline; lambda is the honest number, AFR is lambda × 14.7
+  const MISFIRE_EVERY_MS = 30000;
   const SNAP_KEYS = { fuel: "fuel", voltage: "voltage", coolant: "coolant", odometer: "odometer", oil_temp: "oil_temp", ambient: "ambient" };
 
   async function pollLoop() {
@@ -211,8 +214,18 @@
           if (++fails > 8) { toast("Lost the adapter", true); await disconnect(); return; }
         }
       }
+      if (S.live.misfireOk !== false && Date.now() - (S.live.misfireAt || 0) > MISFIRE_EVERY_MS) {
+        S.live.misfireAt = Date.now();
+        try {
+          const m = await elm.readMisfires();
+          if (m) S.live.misfires = m;
+          else if (S.live.misfireOk == null) S.live.misfireOk = false; // car doesn't offer them; stop asking
+          if (m) S.live.misfireOk = true;
+        } catch (_) {}
+      }
       const v = S.live.v;
       if (v.map != null) v.boost = (v.map - (v.baro || 101.3)) * OBD.KPA_TO_PSI;
+      if (v.lambda != null) v.afr = v.lambda * AFR_STOICH;
       if (S.tab === "dash") updateDash();
       recordSample();
       if (!sup.size) await new Promise((r) => setTimeout(r, 500));
@@ -224,7 +237,7 @@
     if (!trip || now - lastSample < 1000) return;
     lastSample = now;
     const s = { ts: now };
-    for (const k of ["rpm", "speed", "boost", "map", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage", "oil_temp", "stft", "ltft", "timing"]) {
+    for (const k of ["rpm", "speed", "boost", "map", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage", "oil_temp", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd"]) {
       const val = S.live.v[k];
       if (val != null && isFinite(val)) s[k] = Math.round(val * 100) / 100;
     }
@@ -320,8 +333,11 @@
     ["fuel", "Fuel", "%", 0, (v) => (v < 12 ? "warn" : "")],
     ["maf", "MAF", "g/s", 1],
     ["oil_temp", "Oil temp", "°F", 0, (v) => (v > 260 ? "hot" : "")],
-    ["stft", "Short trim", "%", 1],
-    ["ltft", "Long trim", "%", 1],
+    ["stft", "Short trim", "%", 1, (v) => (Math.abs(v) > 10 ? "warn" : "")],
+    ["ltft", "Long trim", "%", 1, (v) => (Math.abs(v) > 10 ? "warn" : "")],
+    ["lambda", "Lambda", "λ", 2],
+    ["afr", "AFR", ":1", 1],
+    ["lambda_cmd", "Target", "λ", 2],
     ["timing", "Timing", "°", 1],
     ["ambient", "Outside", "°F", 0],
   ];
@@ -346,9 +362,11 @@
         <button class="btn ghost block small" id="btnConnectAll" style="margin-top:8px" ${L.state === "busy" ? "disabled" : ""}>Don't see it? Show all Bluetooth devices</button>
       </div>`;
     }
-    const tiles = TILES.filter(([k]) => !live || L.supported.length === 0 || L.v[k] != null || pidFor(k))
+    let tiles = TILES.filter(([k]) => !live || L.supported.length === 0 || L.v[k] != null || pidFor(k))
       .map(([k, label, unit]) => `<div class="tile" id="t_${k}"><div class="k">${label}</div><div class="v num"><span>—</span><small>${unit}</small></div></div>`).join("");
+    if (live && L.misfireOk !== false) tiles += `<div class="tile" id="t_misfire"><div class="k">Misfires</div><div class="v num"><span>…</span><small class="sub"></small></div></div>`;
     $("#view").innerHTML = `${top}
+      <div class="dash ${live ? "fit" : ""}"><div class="dash-gauges">
       <div class="cluster" style="${live ? "" : "opacity:.45"}">${tachSvg()}
         <div class="center"><div class="speed num" id="dSpeed">0</div><div class="speed-u">MPH</div><div class="rpm-read num" id="dRpm">— rpm</div></div>
       </div>
@@ -356,16 +374,31 @@
         <div class="row spread small"><b>BOOST</b><span class="num" id="dBoost">— psi</span></div>
         <div class="bar red" style="margin-top:8px"><b id="dBoostBar" style="width:0"></b></div>
       </div>
-      <div class="grid g3 g3-wide">${tiles}</div>
-      ${live ? `<div class="row spread" style="margin-top:16px"><span class="small muted">● Recording trip · ${esc(L.name)}</span>
+      </div><div class="dash-data">
+      <div class="grid g3 g3-wide tiles">${tiles}</div>
+      ${live ? `<div class="row spread dash-rec"><span class="small muted">● Recording · ${esc(L.name)}${queue().length ? ` · ${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} to sync` : ""}</span>
         <button class="btn ghost small" id="btnDisconnect">Disconnect</button></div>` : ""}
-      ${queue().length ? `<p class="small muted">${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} samples waiting to sync.</p>` : ""}`;
+      </div></div>
+      ${!live && queue().length ? `<p class="small muted">${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} samples waiting to sync.</p>` : ""}`;
     $("#btnConnect")?.addEventListener("click", () => connect(false));
     $("#btnConnectAll")?.addEventListener("click", () => connect(true));
     $("#btnDisconnect")?.addEventListener("click", disconnect);
-    if (live) updateDash();
+    if (live) { updateDash(); fitTiles(); }
   }
+  // When the screen is short, switch tiles to one line each (label left, value right) so every
+  // reading still fits without scrolling.
+  function fitTiles() {
+    const g = $(".dash.fit .tiles");
+    if (!g) return;
+    g.classList.remove("compact");
+    const cols = getComputedStyle(g).gridTemplateColumns.split(" ").length || 3;
+    const rows = Math.ceil(g.children.length / cols);
+    const rowH = (g.clientHeight - (rows - 1) * 6) / rows;
+    g.classList.toggle("compact", rowH < 50);
+  }
+  addEventListener("resize", () => requestAnimationFrame(fitTiles));
   function pidFor(key) {
+    if (key === "afr") key = "lambda"; // worked out from lambda
     return Object.entries(OBD.PIDS).some(([pid, d]) => d[0] === key && S.live.supported.includes(pid));
   }
   function updateDash() {
@@ -391,6 +424,20 @@
       $("span", el).textContent = fix(v[k], d);
       el.className = "tile " + (warn ? warn(v[k]) : "");
     }
+    renderMisfires();
+  }
+  // Misfires live in one tile so the dash fits on one screen: total this drive, per-cylinder below.
+  function renderMisfires() {
+    const el = $("#t_misfire");
+    if (!el) return;
+    const m = S.live.misfires;
+    if (S.live.misfireOk === false) { el.remove(); return; }
+    if (!m) return;
+    const total = m.reduce((a, c) => a + (c.current || 0), 0);
+    $("span", el).textContent = total;
+    el.className = "tile " + (total ? "hot" : "");
+    $(".sub", el).innerHTML = m.map((c) => `<i class="${c.current ? "hot" : ""}">${c.cyl}·${c.current ?? "—"}</i>`).join(" ");
+    el.title = "This drive, per cylinder. Rolling average: " + m.map((c) => `cyl ${c.cyl} ${c.average ?? "—"}`).join(", ");
   }
 
   // ------------------------------------------------------------ LINK
@@ -793,7 +840,9 @@
     };
     $("#remAdd").onclick = remAddRow;
     $("#remRows").addEventListener("click", (e) => { if (e.target.closest("[data-rm]")) e.target.closest(".rem-row").remove(); });
-    $$("[data-theme]").forEach((b) => (b.onclick = () => { LS.set("theme", b.dataset.theme); applyTheme(); renderSettings(); }));
+    // button[...] only: <html data-theme> matches a bare [data-theme], which turned every tap on
+    // this page into a theme change + full redraw and made the fields impossible to type into.
+    $$("button[data-theme]").forEach((b) => (b.onclick = () => { LS.set("theme", b.dataset.theme); applyTheme(); renderSettings(); }));
     $("#logout")?.addEventListener("click", async () => { await api("logout", { method: "POST" }); location.reload(); });
     $("#sf").onsubmit = async (e) => {
       e.preventDefault();
@@ -849,6 +898,7 @@
     if (!RENDER[tab]) tab = "dash";
     if (!$("#sheetWrap").hidden) closeSheet();
     S.tab = tab;
+    document.body.classList.toggle("on-dash", tab === "dash");
     $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     if (tab === "log") { try { await Promise.all([loadRecords(), S.link ? null : loadLink()]); } catch (_) { return; } }
     if (tab === "link") await loadLink();
@@ -864,8 +914,14 @@
   $("#linkPill").onclick = () => (location.hash = "dash");
 
   // ------------------------------------------------------------ boot
+  // Header height as a CSS variable, so the dash can size itself to exactly one screen.
+  const setTopH = () => document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px");
+  addEventListener("resize", setTopH);
+  addEventListener("orientationchange", () => setTimeout(setTopH, 300));
+
   async function boot() {
     applyTheme();
+    setTopH();
     try {
       S.status = await api("status");
     } catch (e) {

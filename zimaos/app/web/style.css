@@ -15,6 +15,8 @@
   --tabs-h: 64px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
   color-scheme: dark;
 }
@@ -225,3 +227,90 @@ canvas.chart { width: 100%; height: 120px; display: block; }
 html[data-theme="light"] .login img { filter: invert(1); }
 .progress { height: 4px; background: var(--panel-2); border-radius: 9px; overflow: hidden; margin-top: 8px; }
 .progress b { display: block; height: 100%; background: var(--red); width: 0; transition: width .2s; }
+
+/* ---------------------------------------------------------------- portrait / landscape
+   Portrait (default): cluster on top, readings below, tabs along the bottom.
+   Phone landscape: cluster left, readings right, slimmer header and tabs, and room for the
+   notch / Dynamic Island on whichever side it ends up. */
+main { padding-left: max(16px, var(--safe-l)); padding-right: max(16px, var(--safe-r)); }
+.top { padding-left: max(16px, var(--safe-l)); padding-right: max(16px, var(--safe-r)); }
+.tabs { padding-left: var(--safe-l); padding-right: var(--safe-r); }
+
+@media (orientation: portrait) and (max-width: 380px) {
+  .speed { font-size: 64px; }
+  .tile .v { font-size: 21px; }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  :root { --tabs-h: 48px; }
+  .top { padding-top: calc(6px + var(--safe-t)); padding-bottom: 6px; }
+  .mark { height: 20px; }
+  .tabs button { flex-direction: row; gap: 6px; font-size: 12px; }
+  .tabs svg { width: 20px; height: 20px; }
+  main { max-width: none; padding-top: 10px; }
+
+  .dash { display: grid; grid-template-columns: minmax(0, 44%) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .dash-gauges { position: sticky; top: 52px; }
+  .cluster { padding: 0 4px; }
+  /* keep the whole tach on screen: limit its height to the space between header and tabs */
+  .tach { max-height: calc(100dvh - 52px - var(--tabs-h) - var(--safe-b) - 70px); width: auto; margin: 0 auto; }
+  .speed { font-size: 52px; letter-spacing: -1px; }
+  .rpm-read { margin-top: 4px; font-size: 12px; }
+  .boost { margin: 4px 4px 0; padding: 10px 12px; }
+  .dash-data .g3-wide { grid-template-columns: repeat(3, 1fr); }
+  .tile { min-height: 58px; padding: 8px 10px; }
+  .tile .v { font-size: 20px; }
+  .connect-card { margin-bottom: 10px; }
+
+  /* forms: two columns so Setup and Log don't turn into a long scroll */
+  form.card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+  form.card > *:not(label.f) { grid-column: 1 / -1; }
+}
+
+/* ---------------------------------------------------------------- dash fits one screen
+   While connected, the dash is exactly the space between the header and the tabs: no scrolling.
+   The gauge takes what it needs, the tiles share the rest and shrink their type to fit. */
+:root { --top-h: 56px; }
+body.on-dash:has(.dash.fit) { overflow: hidden; }
+body.on-dash main:has(.dash.fit) { padding-top: 8px; padding-bottom: 8px; }
+.dash.fit {
+  --avail: calc(100dvh - var(--top-h) - var(--tabs-h) - var(--safe-b) - 16px);
+  height: var(--avail); display: flex; flex-direction: column; gap: 8px; overflow: hidden;
+}
+.dash.fit .dash-gauges { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.dash.fit .cluster { padding: 0 4px; }
+.dash.fit .tach { height: min(31dvh, 320px); width: auto; max-width: 100%; margin: 0 auto; }
+.dash.fit .center { top: 34%; }
+.dash.fit .speed { font-size: clamp(40px, 8dvh, 72px); }
+.dash.fit .rpm-read { margin-top: 2px; }
+.dash.fit .boost { margin: 0; padding: 8px 12px; }
+.dash.fit .boost .bar { margin-top: 6px !important; height: 6px; }
+.dash.fit .dash-data { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.dash.fit .tiles { flex: 1 1 auto; min-height: 0; gap: 6px; grid-auto-rows: minmax(0, 1fr); }
+.dash.fit .tile { min-height: 0; padding: 5px 9px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+.dash.fit .tile .k { font-size: clamp(9px, 1.25dvh, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash.fit .tile .v { font-size: clamp(15px, 2.6dvh, 24px); margin-top: 1px; line-height: 1.1; }
+.dash.fit .dash-rec { flex: 0 0 auto; margin: 0; padding: 0 2px; width: 100%; justify-content: space-between; }
+.dash.fit .dash-rec .btn { padding: 5px 12px; min-height: 0; margin-left: auto; }
+.tile .sub { margin-left: 8px !important; font-size: 10.5px !important; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .sub i { font-style: normal; margin-right: 4px; }
+.tile .sub i.hot { color: var(--red); font-weight: 700; }
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .dash.fit { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 12px; }
+  .dash.fit .dash-gauges { position: static; justify-content: center; min-height: 0; }
+  .dash.fit .tach { height: calc(var(--avail) - 64px); max-height: none; }
+  .dash.fit .speed { font-size: clamp(34px, 11dvh, 56px); }
+  .dash.fit .dash-data { height: var(--avail); }
+  .dash.fit .tiles { grid-template-columns: repeat(4, 1fr); }
+  .dash.fit .tile .k { font-size: 10px; }
+  .dash.fit .tile .v { font-size: clamp(14px, 5dvh, 22px); }
+}
+
+/* one-line tiles for short screens (set by fitTiles) */
+.dash.fit .tiles.compact .tile { flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 9px; }
+.dash.fit .tiles.compact .tile .k { font-size: 9.5px; letter-spacing: .03em; flex: 1 1 auto; min-width: 0; }
+.dash.fit .tiles.compact .tile .v { font-size: clamp(13px, 2.4dvh, 18px); margin: 0; flex: 0 0 auto; }
+.dash.fit .tiles.compact .tile .v small { font-size: 10px; }
+.dash.fit .tiles.compact .tile .sub { display: none; }
+#t_misfire .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
