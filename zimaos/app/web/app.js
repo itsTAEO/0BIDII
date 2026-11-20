@@ -362,10 +362,11 @@
         <button class="btn ghost block small" id="btnConnectAll" style="margin-top:8px" ${L.state === "busy" ? "disabled" : ""}>Don't see it? Show all Bluetooth devices</button>
       </div>`;
     }
-    const tiles = TILES.filter(([k]) => !live || L.supported.length === 0 || L.v[k] != null || pidFor(k))
+    let tiles = TILES.filter(([k]) => !live || L.supported.length === 0 || L.v[k] != null || pidFor(k))
       .map(([k, label, unit]) => `<div class="tile" id="t_${k}"><div class="k">${label}</div><div class="v num"><span>—</span><small>${unit}</small></div></div>`).join("");
+    if (live && L.misfireOk !== false) tiles += `<div class="tile" id="t_misfire"><div class="k">Misfires</div><div class="v num"><span>…</span><small class="sub"></small></div></div>`;
     $("#view").innerHTML = `${top}
-      <div class="dash"><div class="dash-gauges">
+      <div class="dash ${live ? "fit" : ""}"><div class="dash-gauges">
       <div class="cluster" style="${live ? "" : "opacity:.45"}">${tachSvg()}
         <div class="center"><div class="speed num" id="dSpeed">0</div><div class="speed-u">MPH</div><div class="rpm-read num" id="dRpm">— rpm</div></div>
       </div>
@@ -374,17 +375,28 @@
         <div class="bar red" style="margin-top:8px"><b id="dBoostBar" style="width:0"></b></div>
       </div>
       </div><div class="dash-data">
-      <div class="grid g3 g3-wide">${tiles}</div>
-      ${live ? `<div class="card" id="misfireCard" style="margin-top:12px"></div>` : ""}
-      </div></div>
-      ${live ? `<div class="row spread" style="margin-top:16px"><span class="small muted">● Recording trip · ${esc(L.name)}</span>
+      <div class="grid g3 g3-wide tiles">${tiles}</div>
+      ${live ? `<div class="row spread dash-rec"><span class="small muted">● Recording · ${esc(L.name)}${queue().length ? ` · ${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} to sync` : ""}</span>
         <button class="btn ghost small" id="btnDisconnect">Disconnect</button></div>` : ""}
-      ${queue().length ? `<p class="small muted">${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} samples waiting to sync.</p>` : ""}`;
+      </div></div>
+      ${!live && queue().length ? `<p class="small muted">${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} samples waiting to sync.</p>` : ""}`;
     $("#btnConnect")?.addEventListener("click", () => connect(false));
     $("#btnConnectAll")?.addEventListener("click", () => connect(true));
     $("#btnDisconnect")?.addEventListener("click", disconnect);
-    if (live) updateDash();
+    if (live) { updateDash(); fitTiles(); }
   }
+  // When the screen is short, switch tiles to one line each (label left, value right) so every
+  // reading still fits without scrolling.
+  function fitTiles() {
+    const g = $(".dash.fit .tiles");
+    if (!g) return;
+    g.classList.remove("compact");
+    const cols = getComputedStyle(g).gridTemplateColumns.split(" ").length || 3;
+    const rows = Math.ceil(g.children.length / cols);
+    const rowH = (g.clientHeight - (rows - 1) * 6) / rows;
+    g.classList.toggle("compact", rowH < 50);
+  }
+  addEventListener("resize", () => requestAnimationFrame(fitTiles));
   function pidFor(key) {
     if (key === "afr") key = "lambda"; // worked out from lambda
     return Object.entries(OBD.PIDS).some(([pid, d]) => d[0] === key && S.live.supported.includes(pid));
@@ -414,18 +426,18 @@
     }
     renderMisfires();
   }
+  // Misfires live in one tile so the dash fits on one screen: total this drive, per-cylinder below.
   function renderMisfires() {
-    const el = $("#misfireCard");
+    const el = $("#t_misfire");
     if (!el) return;
     const m = S.live.misfires;
-    if (S.live.misfireOk === false) { el.innerHTML = `<div class="row spread small"><b>MISFIRES</b><span class="muted">car doesn't report them</span></div>`; return; }
-    if (!m) { el.innerHTML = `<div class="row spread small"><b>MISFIRES</b><span class="muted">reading…</span></div>`; return; }
+    if (S.live.misfireOk === false) { el.remove(); return; }
+    if (!m) return;
     const total = m.reduce((a, c) => a + (c.current || 0), 0);
-    el.innerHTML = `<div class="row spread small"><b>MISFIRES</b><span class="${total ? "" : "muted"}">${total ? total + " this drive" : "none this drive"}</span></div>
-      <div class="grid" style="grid-template-columns:repeat(${Math.min(m.length, 6)},1fr);gap:8px;margin-top:10px">${m.map((c) => `
-        <div class="tile ${c.current ? "hot" : ""}" style="text-align:center"><div class="k">Cyl ${c.cyl}</div><div class="v num"><span>${c.current ?? "—"}</span></div>
-        <div class="small faint">avg ${c.average ?? "—"}</div></div>`).join("")}</div>
-      <p class="small faint" style="margin:8px 0 0">From the engine's own misfire monitor (updates every 30 s). "avg" is its rolling average over recent drives.</p>`;
+    $("span", el).textContent = total;
+    el.className = "tile " + (total ? "hot" : "");
+    $(".sub", el).innerHTML = m.map((c) => `<i class="${c.current ? "hot" : ""}">${c.cyl}·${c.current ?? "—"}</i>`).join(" ");
+    el.title = "This drive, per cylinder. Rolling average: " + m.map((c) => `cyl ${c.cyl} ${c.average ?? "—"}`).join(", ");
   }
 
   // ------------------------------------------------------------ LINK
@@ -886,6 +898,7 @@
     if (!RENDER[tab]) tab = "dash";
     if (!$("#sheetWrap").hidden) closeSheet();
     S.tab = tab;
+    document.body.classList.toggle("on-dash", tab === "dash");
     $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     if (tab === "log") { try { await Promise.all([loadRecords(), S.link ? null : loadLink()]); } catch (_) { return; } }
     if (tab === "link") await loadLink();
@@ -901,8 +914,14 @@
   $("#linkPill").onclick = () => (location.hash = "dash");
 
   // ------------------------------------------------------------ boot
+  // Header height as a CSS variable, so the dash can size itself to exactly one screen.
+  const setTopH = () => document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px");
+  addEventListener("resize", setTopH);
+  addEventListener("orientationchange", () => setTimeout(setTopH, 300));
+
   async function boot() {
     applyTheme();
+    setTopH();
     try {
       S.status = await api("status");
     } catch (e) {
