@@ -204,6 +204,54 @@ class Store:
         with self.lock, self.conn() as c:
             c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (key, json.dumps(value)))
 
+    # Honda hunt: scan progress, what answered, pinned readings (kv) + samples (append-only file)
+    HUNT_MAX_SAMPLES_BYTES = 40 * 1024 * 1024
+
+    def hunt(self) -> dict:
+        st = self.kv("hunt", {}) or {}
+        f = self.dir / "hunt-samples.jsonl"
+        st["sample_bytes"] = f.stat().st_size if f.exists() else 0
+        return st
+
+    def put_hunt(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ApiError(400, "Expected an object")
+        keep = {k: body[k] for k in ("found", "done", "cursor", "pins", "notes") if k in body}
+        if len(json.dumps(keep)) > 4 * 1024 * 1024:
+            raise ApiError(413, "Hunt state too large")
+        self.set_kv("hunt", keep)
+        return self.hunt()
+
+    def add_hunt_samples(self, body: dict) -> dict:
+        rows = body.get("samples") if isinstance(body, dict) else None
+        if not isinstance(rows, list):
+            raise ApiError(400, "Expected {samples: [...]}")
+        f = self.dir / "hunt-samples.jsonl"
+        if f.exists() and f.stat().st_size > self.HUNT_MAX_SAMPLES_BYTES:
+            raise ApiError(413, "Hunt samples are full. Clear them in Setup to start over.")
+        with self.lock, f.open("a") as fh:
+            for r in rows[:5000]:
+                if isinstance(r, dict):
+                    fh.write(json.dumps(r, separators=(",", ":")) + "\n")
+        return {"ok": True, "added": min(len(rows), 5000)}
+
+    def hunt_samples(self) -> list:
+        f = self.dir / "hunt-samples.jsonl"
+        if not f.exists():
+            return []
+        out = []
+        for line in f.read_text().splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return out
+
+    def clear_hunt_samples(self) -> None:
+        f = self.dir / "hunt-samples.jsonl"
+        if f.exists():
+            f.unlink()
+
     # records
     def record_dict(self, row: sqlite3.Row) -> dict:
         d = dict(row)
@@ -942,6 +990,20 @@ def make_handler(store: Store, web_dir: Path, password: str):
                     return self.json(store.dtc_events(int(num(qs.get("limit")) or 50)))
                 if method == "POST":
                     return self.json(store.add_dtc_event(self.body_json()), 201)
+            if parts[0] == "hunt":
+                if len(parts) == 1:
+                    if method == "GET":
+                        return self.json(store.hunt())
+                    if method == "PUT":
+                        return self.json(store.put_hunt(self.body_json()))
+                if parts == ["hunt", "samples"]:
+                    if method == "GET":
+                        return self.json(store.hunt_samples())
+                    if method == "POST":
+                        return self.json(store.add_hunt_samples(self.body_json()))
+                    if method == "DELETE":
+                        store.clear_hunt_samples()
+                        return self.json({"ok": True})
             raise ApiError(404, "Unknown API route")
 
     return Handler
