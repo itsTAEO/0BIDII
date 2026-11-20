@@ -793,7 +793,9 @@
     };
     $("#remAdd").onclick = remAddRow;
     $("#remRows").addEventListener("click", (e) => { if (e.target.closest("[data-rm]")) e.target.closest(".rem-row").remove(); });
-    $$("[data-theme]").forEach((b) => (b.onclick = () => { LS.set("theme", b.dataset.theme); applyTheme(); renderSettings(); }));
+    // button[...] only: <html data-theme> matches a bare [data-theme], which turned every tap on
+    // this page into a theme change + full redraw and made the fields impossible to type into.
+    $$("button[data-theme]").forEach((b) => (b.onclick = () => { LS.set("theme", b.dataset.theme); applyTheme(); renderSettings(); }));
     $("#logout")?.addEventListener("click", async () => { await api("logout", { method: "POST" }); location.reload(); });
     $("#sf").onsubmit = async (e) => {
       e.preventDefault();
