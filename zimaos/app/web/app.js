@@ -54,7 +54,7 @@
     q: "",
     cat: "",
     trips: [],
-    live: { state: "offline", msg: "", v: {}, name: "", supported: [] },
+    live: { state: "offline", msg: "", v: {}, at: {}, name: "", supported: [] },
   };
 
   // ------------------------------------------------------------ API
@@ -125,6 +125,57 @@
   let trip = null; // {key, started, samples: []}
   let lastSample = 0;
   let snapshot = {};
+  let hiddenAt = 0;
+  let fuelHist = [];
+  let wakeLock = null;
+
+  // Keep the screen on while recording. When the phone locks, iOS freezes the page and the log
+  // gets a hole, so this is what stops the gaps. Browsers without Wake Lock get a warning instead.
+  async function keepAwake(on) {
+    if (!on) {
+      try { if (wakeLock) await wakeLock.release(); } catch (_) {}
+      wakeLock = null;
+      return;
+    }
+    if (wakeLock || document.visibilityState !== "visible") return;
+    if (!("wakeLock" in navigator)) { S.live.awake = false; return; }
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+      S.live.awake = true;
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } catch (_) {
+      S.live.awake = false;
+    }
+  }
+
+  // The page was frozen (screen locked, app switched). Everything on screen is old now: wipe it so
+  // nothing stale lands in the log, and let the next sample carry a gap marker.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+      if (trip) flushTrip();
+      return;
+    }
+    if (S.live.state !== "live") return;
+    if (hiddenAt && Date.now() - hiddenAt > 2000) { S.live.v = {}; S.live.at = {}; }
+    hiddenAt = 0;
+    keepAwake(true);
+  });
+
+  // Fuel level straight from the tank sender swings with sloshing (high on the gas, low on the
+  // brakes). Use the median of the last few minutes, and only readings taken while stopped
+  // when there are enough of them, since those are the honest ones.
+  const FUEL_WINDOW_MS = 180000;
+  function smoothFuel(raw, t) {
+    const v = S.live.v, at = S.live.at;
+    const still = v.speed != null && v.speed < 2 && t - (at.speed || 0) < 5000;
+    fuelHist.push({ t, v: raw, still });
+    fuelHist = fuelHist.filter((x) => t - x.t <= FUEL_WINDOW_MS);
+    const parked = fuelHist.filter((x) => x.still);
+    const pool = (parked.length >= 3 ? parked : fuelHist).map((x) => x.v).sort((a, b) => a - b);
+    const mid = pool.length >> 1;
+    return pool.length % 2 ? pool[mid] : (pool[mid - 1] + pool[mid]) / 2;
+  }
 
   function setLive(state, msg) {
     S.live.state = state;
@@ -150,10 +201,18 @@
         S.live.name = info.name || "Adapter";
         S.live.supported = info.supported;
         S.live.v = {};
+        S.live.at = {};
+        S.live.multi = !!info.multi;
         S.live.misfires = null; S.live.misfireOk = null; S.live.misfireAt = 0;
+        fuelHist = [];
+        lastSample = 0;
         trip = { key: newKey(), started: new Date().toISOString(), samples: [] };
         setLive("live");
         toast("Connected to " + S.live.name);
+        keepAwake(true).then(() => {
+          if (S.live.awake === false) toast("This browser can't keep the screen on. Set Auto-Lock to Never while driving or the log gets holes.", true);
+          if (S.tab === "dash") renderDash();
+        });
         pollLoop();
       })
       .catch((e) => {
@@ -165,11 +224,12 @@
         setLive("error", d.raw);
       });
   }
-  if (elm) elm.addEventListener("disconnected", () => { endTrip(); setLive("offline", "Adapter disconnected"); });
+  if (elm) elm.addEventListener("disconnected", () => { endTrip(); keepAwake(false); setLive("offline", "Adapter disconnected"); });
 
   async function disconnect() {
     await elm.close();
     endTrip();
+    keepAwake(false);
     setLive("offline");
   }
 
@@ -185,6 +245,23 @@
   const MISFIRE_EVERY_MS = 30000;
   const SNAP_KEYS = { fuel: "fuel", voltage: "voltage", coolant: "coolant", odometer: "odometer", oil_temp: "oil_temp", ambient: "ambient" };
 
+  // Store one reading and when it arrived. The timestamp is what keeps the log honest: a value
+  // only goes into a sample if it was actually read since the previous sample.
+  function applyReading(pid, v, t) {
+    const key = OBD.PIDS[pid][0];
+    if (key === "status") {
+      S.live.v.mil = v.mil;
+      S.live.v.dtc_count = v.dtc_count;
+      snapshot.mil = v.mil;
+      snapshot.dtc_count = v.dtc_count;
+      return;
+    }
+    if (key === "fuel") v = smoothFuel(v, t);
+    S.live.v[key] = v;
+    S.live.at[key] = t;
+    if (SNAP_KEYS[key]) snapshot[key] = v;
+  }
+
   async function pollLoop() {
     const sup = new Set(elm.supported);
     const fast = FAST.filter((p) => sup.has(p));
@@ -192,25 +269,21 @@
     let si = 0;
     let fails = 0;
     while (elm.connected) {
-      const batch = [...fast];
-      if (slow.length) batch.push(slow[si++ % slow.length]);
-      for (const pid of batch) {
+      // Every loop: all the fast PIDs, plus the next slice of slow ones (a full request's worth
+      // when the adapter takes multi-PID requests, one otherwise).
+      const take = Math.min(elm.multi ? OBD.MULTI_MAX : 1, slow.length);
+      const slowBatch = [];
+      for (let k = 0; k < take; k++) slowBatch.push(slow[si++ % slow.length]);
+      for (const group of [fast, slowBatch]) {
+        if (!group.length) continue;
         if (!elm.connected) return;
         try {
-          const v = await elm.read(pid);
+          const vals = await elm.readMany(group);
           fails = 0;
-          if (v == null) continue;
-          const key = OBD.PIDS[pid][0];
-          if (key === "status") {
-            S.live.v.mil = v.mil;
-            S.live.v.dtc_count = v.dtc_count;
-            snapshot.mil = v.mil;
-            snapshot.dtc_count = v.dtc_count;
-          } else {
-            S.live.v[key] = v;
-            if (SNAP_KEYS[key]) snapshot[key] = v;
-          }
+          const t = Date.now();
+          for (const [pid, v] of Object.entries(vals)) applyReading(pid, v, t);
         } catch (e) {
+          if (!elm.connected) return;
           if (++fails > 8) { toast("Lost the adapter", true); await disconnect(); return; }
         }
       }
@@ -223,24 +296,30 @@
           if (m) S.live.misfireOk = true;
         } catch (_) {}
       }
-      const v = S.live.v;
-      if (v.map != null) v.boost = (v.map - (v.baro || 101.3)) * OBD.KPA_TO_PSI;
-      if (v.lambda != null) v.afr = v.lambda * AFR_STOICH;
+      const v = S.live.v, at = S.live.at;
+      if (v.map != null) { v.boost = (v.map - (v.baro || 101.3)) * OBD.KPA_TO_PSI; at.boost = at.map; }
+      if (v.lambda != null) { v.afr = v.lambda * AFR_STOICH; at.afr = at.lambda; }
       if (S.tab === "dash") updateDash();
       recordSample();
       if (!sup.size) await new Promise((r) => setTimeout(r, 500));
     }
   }
 
+  const REC_KEYS = ["rpm", "speed", "boost", "map", "baro", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage",
+    "oil_temp", "ambient", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd"];
+  const GAP_MS = 5000;
   function recordSample() {
     const now = Date.now();
     if (!trip || now - lastSample < 1000) return;
-    lastSample = now;
     const s = { ts: now };
-    for (const k of ["rpm", "speed", "boost", "map", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage", "oil_temp", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd"]) {
+    // A hole in the log is marked, not hidden: gap = seconds since the previous sample.
+    if (lastSample && now - lastSample > GAP_MS) s.gap = Math.round((now - lastSample) / 100) / 10;
+    for (const k of REC_KEYS) {
       const val = S.live.v[k];
-      if (val != null && isFinite(val)) s[k] = Math.round(val * 100) / 100;
+      // Fresh or blank: carrying an old value forward makes the log lie about when it changed.
+      if (val != null && isFinite(val) && (S.live.at[k] || 0) > lastSample) s[k] = Math.round(val * 100) / 100;
     }
+    lastSample = now;
     trip.samples.push(s);
     if (trip.samples.length >= 15) flushTrip();
   }
@@ -376,7 +455,7 @@
       </div>
       </div><div class="dash-data">
       <div class="grid g3 g3-wide tiles">${tiles}</div>
-      ${live ? `<div class="row spread dash-rec"><span class="small muted">● Recording · ${esc(L.name)}${queue().length ? ` · ${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} to sync` : ""}</span>
+      ${live ? `<div class="row spread dash-rec"><span class="small muted"><i class="rec-dot" id="dRec">●</i> <span id="dRecTxt">Recording</span> · ${esc(L.name)}${L.awake === false ? ' · <b class="warn-txt">screen can lock</b>' : ""}${queue().length ? ` · ${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} to sync` : ""}</span>
         <button class="btn ghost small" id="btnDisconnect">Disconnect</button></div>` : ""}
       </div></div>
       ${!live && queue().length ? `<p class="small muted">${queue().reduce((a, b) => a + b.samples.length, 0).toLocaleString()} samples waiting to sync.</p>` : ""}`;
@@ -425,7 +504,17 @@
       el.className = "tile " + (warn ? warn(v[k]) : "");
     }
     renderMisfires();
+    updateRec();
   }
+  // Red dot only while samples are really landing; grey + "Paused" when they've stopped.
+  function updateRec() {
+    const rec = $("#dRec");
+    if (!rec) return;
+    const on = Date.now() - lastSample < 3000;
+    rec.classList.toggle("on", on);
+    $("#dRecTxt").textContent = on ? "Recording" : "Paused";
+  }
+  setInterval(updateRec, 1000);
   // Misfires live in one tile so the dash fits on one screen: total this drive, per-cylinder below.
   function renderMisfires() {
     const el = $("#t_misfire");
@@ -781,7 +870,7 @@
       for (const s of samples) {
         if (s[key] == null) continue;
         const x = ((s.ts - t0) / (t1 - t0)) * w, y = h - 6 - (Math.min(s[key], max) / max) * (h - 12);
-        started ? g.lineTo(x, y) : g.moveTo(x, y);
+        started && !s.gap ? g.lineTo(x, y) : g.moveTo(x, y); // break the line where the log has a hole
         started = true;
       }
       g.stroke();

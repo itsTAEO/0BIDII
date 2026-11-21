@@ -314,3 +314,8 @@ body.on-dash main:has(.dash.fit) { padding-top: 8px; padding-bottom: 8px; }
 .dash.fit .tiles.compact .tile .v small { font-size: 10px; }
 .dash.fit .tiles.compact .tile .sub { display: none; }
 #t_misfire .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* recording indicator: red while samples land, grey when paused */
+.dash-rec .rec-dot { font-style: normal; color: var(--faint); }
+.dash-rec .rec-dot.on { color: var(--red); animation: pulse 1.6s infinite; }
+.dash-rec .warn-txt { color: var(--amber); font-weight: 600; }

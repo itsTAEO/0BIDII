@@ -72,25 +72,28 @@
   function messages(raw) {
     const out = [];
     let multi = null;
+    let count = null;
     for (let l of lines(raw)) {
       if (ERRORS.some((e) => l.includes(e)) || l === "OK") continue;
       l = l.replace(/\s+/g, "");
       const m = /^([0-9A-F]):([0-9A-F]+)$/.exec(l);
       if (m) {
         if (m[1] === "0" || multi === null) {
-          multi = { parts: [] };
+          multi = { parts: [], count };
+          count = null;
           out.push(multi);
         }
         multi.parts.push(m[2]);
         continue;
       }
-      if (/^[0-9A-F]{3}$/.test(l)) continue; // byte-count header of a multi-frame reply
+      if (/^[0-9A-F]{3}$/.test(l)) { count = parseInt(l, 16); continue; } // byte-count header of a multi-frame reply
       if (/^[0-9A-F]+$/.test(l)) {
         multi = null;
         out.push(l);
       }
     }
-    return out.map((m) => (typeof m === "string" ? m : m.parts.join("")));
+    // The last CAN frame is padded; the byte count says where the real data stops.
+    return out.map((m) => (typeof m === "string" ? m : m.parts.join("").slice(0, m.count ? m.count * 2 : undefined)));
   }
 
   // Bytes after "41 <pid>" in a mode-01 reply, or null.
@@ -116,7 +119,31 @@
     return def[2](b);
   }
 
-  // Supported-PID bitmap from 0100/0120/...; returns list of hex pids.
+  // Reply to a multi-PID request like "010C0D0B" (CAN allows up to 6 PIDs per request):
+  // "41 0C xx xx 0D xx 0B xx". Each module that answers sends its own message with the PIDs it
+  // has. Returns {pid: value}; when two modules give the same PID, the first one wins.
+  const MULTI_MAX = 6;
+  function decodeMulti(raw, pids) {
+    const want = new Set(pids.map((p) => p.toUpperCase()));
+    const out = {};
+    for (const msg of messages(raw)) {
+      if (!msg.startsWith("41")) continue;
+      let j = 2;
+      while (j + 2 <= msg.length) {
+        const pid = msg.slice(j, j + 2);
+        const def = PIDS[pid];
+        if (!def || !want.has(pid)) break; // padding, or a reply we can't size: stop walking
+        const hex = msg.slice(j + 2, j + 2 + def[1] * 2);
+        if (hex.length < def[1] * 2) break;
+        const b = [];
+        for (let k = 0; k < hex.length; k += 2) b.push(parseInt(hex.slice(k, k + 2), 16));
+        if (!(pid in out)) out[pid] = def[2](b);
+        j += 2 + def[1] * 2;
+      }
+    }
+    return out;
+  }
+
   // Supported-PID bitmap from a 01 00/20/40… reply. Several modules answer that request at once
   // (on Hondas the engine ECU and the transmission both do), and with headers off we can't tell
   // which line is which, so take the union of every module's bitmap. Using only the first line
@@ -306,8 +333,18 @@
       const dp = await this.cmd("ATDPN", 2000).catch(() => "");
       const proto = (dp.match(/A?([0-9A-C])\s*$/m) || [])[1];
       this.isCan = !proto || "6789".includes(proto);
+      // Several PIDs per request is roughly 3-5x faster than one at a time. Only CAN cars take it,
+      // and some clone adapters choke on it, so prove it works before using it.
+      this.multi = false;
+      if (this.isCan) {
+        const test = ["0C", "0D", "0B", "11"].filter((p) => this.supported.has(p));
+        if (test.length >= 2) {
+          const got = decodeMulti(await this.cmd("01" + test.join(""), 3000).catch(() => ""), test);
+          this.multi = Object.keys(got).length === test.length;
+        }
+      }
       say("Live");
-      return { name: dev.name, supported: [...this.supported], isCan: this.isCan };
+      return { name: dev.name, supported: [...this.supported], isCan: this.isCan, multi: this.multi };
     }
 
     _data(s) {
@@ -359,6 +396,32 @@
       return decodePid(r, pid);
     }
 
+    // Read a group of PIDs: one request when multi-PID works, one at a time otherwise.
+    // Returns {pid: value} for the ones that answered. Throws only if the whole group failed.
+    async readMany(pids) {
+      if (this.multi && pids.length > 1) {
+        const out = {};
+        for (let i = 0; i < pids.length; i += MULTI_MAX) {
+          const chunk = pids.slice(i, i + MULTI_MAX);
+          Object.assign(out, decodeMulti(await this.cmd("01" + chunk.join(""), 3000), chunk));
+        }
+        return out;
+      }
+      const out = {};
+      let failed = 0, last = null;
+      for (const pid of pids) {
+        try {
+          const v = await this.read(pid);
+          if (v != null) out[pid] = v;
+        } catch (e) {
+          if (!this.connected) throw e;
+          failed++; last = e;
+        }
+      }
+      if (failed && failed === pids.length) throw last;
+      return out;
+    }
+
     async readCodes() {
       const st = this.supported.has("01") ? decodePid(await this.cmd("0101", 3000), "01") : null;
       const stored = parseDtcs(await this.cmd("03", 6000), "03", this.isCan);
@@ -393,5 +456,5 @@
     }
   }
 
-  return { SERVICES, describeBleError, mode06Records, misfiresFrom, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
+  return { SERVICES, describeBleError, mode06Records, misfiresFrom, PIDS, lines, isError, messages, pidBytes, decodePid, decodeMulti, MULTI_MAX, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
 });
