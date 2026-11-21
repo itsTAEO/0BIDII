@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 APP_ID = "0bidii"
 
 log = logging.getLogger("0bidii")
@@ -132,7 +132,18 @@ CREATE TABLE IF NOT EXISTS dtc_events (
 SAMPLE_KEYS = {
     "rpm", "speed", "coolant", "iat", "load", "throttle", "map", "boost", "maf", "fuel",
     "voltage", "oil_temp", "ambient", "odometer", "stft", "ltft", "timing", "baro",
+    "lambda", "afr", "lambda_cmd", "gap",
 }
+
+# CSV columns: stored key -> header with its unit. Fixed order so related readings sit together.
+CSV_COLUMNS = [
+    ("rpm", "rpm"), ("speed", "speed_mph"), ("throttle", "throttle_pct"), ("load", "load_pct"),
+    ("map", "map_kpa"), ("baro", "baro_kpa"), ("boost", "boost_psi"), ("maf", "maf_gs"),
+    ("timing", "timing_deg"), ("stft", "stft_pct"), ("ltft", "ltft_pct"), ("lambda", "lambda"),
+    ("lambda_cmd", "lambda_target"), ("afr", "afr"), ("coolant", "coolant_f"), ("iat", "iat_f"),
+    ("oil_temp", "oil_temp_f"), ("ambient", "ambient_f"), ("fuel", "fuel_pct"), ("voltage", "voltage_v"),
+    ("odometer", "odometer_mi"), ("gap", "gap_s"),
+]
 
 
 def now_iso() -> str:
@@ -958,11 +969,16 @@ def ascii_name(s: str) -> str:
 
 
 def trip_csv(samples: list[dict]) -> bytes:
-    cols = ["time"] + sorted({k for s in samples for k in s if k != "ts"})
-    out = [",".join(cols)]
+    """Trip samples as CSV. Headers carry units (speed_mph, boost_psi...). Only columns with data
+    are included. A blank cell means that reading wasn't taken in that sample; gap_s marks a hole
+    in the recording (seconds since the previous sample)."""
+    present = {k for s in samples for k in s if k != "ts"}
+    known = dict(CSV_COLUMNS)
+    keys = [k for k, _ in CSV_COLUMNS if k in present] + sorted(present - known.keys())
+    out = [",".join(["time"] + [known.get(k, k) for k in keys])]
     for s in samples:
         t = datetime.fromtimestamp(s["ts"], timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        out.append(",".join([t] + ["" if s.get(c) is None else f"{s[c]:g}" for c in cols[1:]]))
+        out.append(",".join([t] + ["" if s.get(k) is None else f"{s[k]:g}" for k in keys]))
     return ("\n".join(out) + "\n").encode()
 
 

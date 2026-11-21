@@ -145,6 +145,7 @@ def test_telemetry_trip_stats_and_csv(app):
     resp, csv = req(url + f"/api/trips/{trips[0]['id']}/csv", raw=True)
     lines = csv.decode().splitlines()
     assert lines[0].startswith("time,") and len(lines) == 63
+    assert lines[0].split(",") == ["time", "rpm", "speed_mph", "boost_psi", "coolant_f"]
     with pytest.raises(urllib.error.HTTPError):
         req(url + "/api/telemetry", "POST", {"trip": "../x", "samples": []})
 
@@ -187,3 +188,18 @@ def test_settings(app):
     assert s["vehicle"]["nickname"] == "Rio II" and s["vehicle"]["model"] == "Civic"
     assert s["oil_interval_miles"] == 6000 and "bogus" not in s
     assert s["reminders"] == [{"category": "Brakes", "miles": 20000, "months": 0}]
+
+
+def test_csv_blanks_and_gap_marker(app):
+    url, _ = app
+    t0 = 1_760_000_000_000
+    samples = [{"ts": t0, "rpm": 800, "map": 21, "baro": 101, "stft": 1.5},
+               {"ts": t0 + 1000, "rpm": 810, "map": 22},
+               {"ts": t0 + 61000, "rpm": 2500, "speed": 30, "gap": 60, "lambda": 1.0}]
+    req(url + "/api/telemetry", "POST", {"trip": "gap12345", "samples": samples})
+    tid = req(url + "/api/trips")[0]["id"]
+    _, csv = req(url + f"/api/trips/{tid}/csv", raw=True)
+    rows = [r.split(",") for r in csv.decode().splitlines()]
+    assert rows[0] == ["time", "rpm", "speed_mph", "map_kpa", "baro_kpa", "stft_pct", "lambda", "gap_s"]
+    assert rows[2][rows[0].index("stft_pct")] == ""  # not read that sample: blank, not carried forward
+    assert rows[3][rows[0].index("gap_s")] == "60"

@@ -93,7 +93,7 @@ test("lambda PIDs decode (wideband 34, narrow 24, commanded 44)", () => {
 
 test("mode 06 misfire counters per cylinder", () => {
   // Cyl 1: this drive 3, average 1. Multi-frame like the ELM prints it.
-  const raw = "012\r0:46A20B240001\r1:0000FFFFA20C24\r2:00030000FFFF00\r>";
+  const raw = "013\r0:46A20B240001\r1:0000FFFFA20C24\r2:00030000FFFF00\r>";
   const recs = OBD.mode06Records(raw, "A2");
   assert.equal(recs.length, 2);
   assert.deepEqual([recs[0].tid, recs[0].value, recs[1].tid, recs[1].value], [0x0b, 1, 0x0c, 3]);
@@ -101,4 +101,43 @@ test("mode 06 misfire counters per cylinder", () => {
   assert.deepEqual(m, [{ cyl: 1, current: 3, average: 1 }, { cyl: 2, current: 0, average: 0 }]);
   const sup = OBD.supportedFrom("46A0 7F 80 00 01", "A0", "46");
   assert.ok(["A2", "A3", "A4", "A5"].every((x) => sup.includes(x)));
+});
+
+test("multi-PID reply: one module, single frame", () => {
+  const v = OBD.decodeMulti("410C1AF80D3C0B1E\r", ["0C", "0D", "0B"]);
+  assert.equal(v["0C"], 1726);
+  assert.equal(Math.round(v["0D"]), 37); // 60 km/h
+  assert.equal(v["0B"], 30);
+});
+
+test("multi-PID reply: multi-frame with padding, two modules", () => {
+  // engine: 0C 0D 0B 11 04 (12 bytes, two frames, last one padded with zeros);
+  // transmission answers only 0C and 0D, and must not override the engine's numbers.
+  const raw = "00C\r0:410C1AF80D3C\r1:0B1E115A046600\r410C1AFC0D3D\r";
+  const v = OBD.decodeMulti(raw, ["0C", "0D", "0B", "11", "04"]);
+  assert.equal(v["0C"], 1726);
+  assert.equal(v["0B"], 30);
+  assert.equal(Math.round(v["11"]), 35);
+  assert.equal(Math.round(v["04"]), 40);
+  assert.equal(Object.keys(v).length, 5);
+});
+
+test("multi-PID reply: padding that looks like a PID is ignored", () => {
+  // count says 5 bytes; the trailing "0C" in the padding must not be read as rpm
+  assert.deepEqual(Object.keys(OBD.decodeMulti("005\r0:41113304660C\r1:00000000000000\r", ["11", "04", "0C"])).sort(), ["04", "11"]);
+  assert.deepEqual(OBD.decodeMulti("NO DATA\r", ["0C"]), {});
+});
+
+test("readMany falls back to one PID at a time and survives a bad PID", async () => {
+  const elm = new OBD.ElmLink();
+  elm.connected = true;
+  elm.multi = false;
+  elm.cmd = async (t) => { if (t === "0111") throw new Error("Timeout"); return { "010C": "410C0FA0", "010D": "410D00" }[t] || "NO DATA"; };
+  assert.deepEqual(await elm.readMany(["0C", "0D", "11"]), { "0C": 1000, "0D": 0 });
+  elm.multi = true;
+  const sent = [];
+  elm.cmd = async (t) => { sent.push(t); return "410C0FA00D00"; };
+  const v = await elm.readMany(["0C", "0D", "0B", "11", "04", "05", "0F"]);
+  assert.deepEqual(sent, ["010C0D0B110405", "010F"]); // max 6 per request
+  assert.equal(v["0C"], 1000);
 });
