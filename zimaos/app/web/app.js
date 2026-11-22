@@ -55,6 +55,7 @@
     cat: "",
     trips: [],
     live: { state: "offline", msg: "", v: {}, at: {}, name: "", supported: [] },
+    hunt: { found: {}, done: [], cursor: null, pins: [], sweeping: false, tracking: false, buf: [], rr: 0, msg: "", cands: null },
   };
 
   // ------------------------------------------------------------ API
@@ -240,7 +241,7 @@
   }
 
   const FAST = ["0C", "0D", "0B", "11", "04"];
-  const SLOW = ["05", "0F", "34", "24", "2F", "42", "10", "5C", "06", "07", "44", "0E", "46", "A6", "01", "33"];
+  const SLOW = ["05", "67", "0F", "68", "34", "24", "2F", "42", "10", "5C", "3C", "77", "06", "07", "44", "0E", "78", "3E", "46", "A6", "01", "33"];
   const AFR_STOICH = 14.7; // gasoline; lambda is the honest number, AFR is lambda × 14.7
   const MISFIRE_EVERY_MS = 30000;
   const SNAP_KEYS = { fuel: "fuel", voltage: "voltage", coolant: "coolant", odometer: "odometer", oil_temp: "oil_temp", ambient: "ambient" };
@@ -249,6 +250,10 @@
   // only goes into a sample if it was actually read since the previous sample.
   function applyReading(pid, v, t) {
     const key = OBD.PIDS[pid][0];
+    if (Array.isArray(key)) { // multi-sensor PID (67 ECT, 68 IAT): one reply, several readings
+      for (const [k, val] of Object.entries(v)) if (val != null) { S.live.v[k] = val; S.live.at[k] = t; }
+      return;
+    }
     if (key === "status") {
       S.live.v.mil = v.mil;
       S.live.v.dtc_count = v.dtc_count;
@@ -269,6 +274,7 @@
     let si = 0;
     let fails = 0;
     while (elm.connected) {
+      if (S.hunt.sweeping) { await new Promise((r) => setTimeout(r, 300)); continue; }
       // Every loop: all the fast PIDs, plus the next slice of slow ones (a full request's worth
       // when the adapter takes multi-PID requests, one otherwise).
       const take = Math.min(elm.multi ? OBD.MULTI_MAX : 1, slow.length);
@@ -296,6 +302,7 @@
           if (m) S.live.misfireOk = true;
         } catch (_) {}
       }
+      try { await huntTick(); } catch (_) {}
       const v = S.live.v, at = S.live.at;
       if (v.map != null) { v.boost = (v.map - (v.baro || 101.3)) * OBD.KPA_TO_PSI; at.boost = at.map; }
       if (v.lambda != null) { v.afr = v.lambda * AFR_STOICH; at.afr = at.lambda; }
@@ -306,7 +313,7 @@
   }
 
   const REC_KEYS = ["rpm", "speed", "boost", "map", "baro", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage",
-    "oil_temp", "ambient", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd"];
+    "oil_temp", "ambient", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd", "ect", "ect2", "iat1", "iat2", "cat"];
   const GAP_MS = 5000;
   function recordSample() {
     const now = Date.now();
@@ -403,9 +410,19 @@
       <text x="${cx}" y="${cy + 70}" text-anchor="middle">×1000 r/min</text>
     </svg>`;
   }
+  const hotCoolant = (v) => (v > 230 ? "hot" : v < 150 ? "warn" : "");
   const TILES = [
-    ["coolant", "Coolant", "°F", 0, (v) => (v > 230 ? "hot" : v < 150 ? "warn" : "")],
+    ["coolant", "Coolant", "°F", 0, hotCoolant],
+    ["ect", "ECT", "°F", 0, hotCoolant],
+    ["ect2", "ECT 2", "°F", 0, hotCoolant],
     ["iat", "Intake air", "°F", 0],
+    ["iat1", "IAT 1", "°F", 0],
+    ["iat2", "IAT 2", "°F", 0],
+    ["iat3", "IAT 3", "°F", 0],
+    ["cac", "Charge cooler", "°F", 0],
+    ["cat", "Catalyst", "°F", 0, (v) => (v > 1500 ? "hot" : "")],
+    ["cat2", "Catalyst 2", "°F", 0],
+    ["egt", "EGT", "°F", 0],
     ["throttle", "Throttle", "%", 0],
     ["load", "Load", "%", 0],
     ["voltage", "Battery", "V", 1, (v) => (v < 12.2 ? "warn" : v > 15 ? "hot" : "")],
@@ -441,8 +458,10 @@
         <button class="btn ghost block small" id="btnConnectAll" style="margin-top:8px" ${L.state === "busy" ? "disabled" : ""}>Don't see it? Show all Bluetooth devices</button>
       </div>`;
     }
-    let tiles = TILES.filter(([k]) => !live || L.supported.length === 0 || L.v[k] != null || pidFor(k))
+    const MULTI = ["ect", "ect2", "iat1", "iat2", "iat3", "cac", "egt"];
+    let tiles = TILES.filter(([k]) => (MULTI.includes(k) ? live && L.v[k] != null : !live || L.supported.length === 0 || L.v[k] != null || pidFor(k)))
       .map(([k, label, unit]) => `<div class="tile" id="t_${k}"><div class="k">${label}</div><div class="v num"><span>—</span><small>${unit}</small></div></div>`).join("");
+    if (live) tiles += (S.hunt.pins || []).map((p, i) => `<div class="tile" id="t_pin${i}"><div class="k">${esc(p.name)}</div><div class="v num"><span>—</span><small>${esc(pinUnit(p))}</small></div></div>`).join("");
     if (live && L.misfireOk !== false) tiles += `<div class="tile" id="t_misfire"><div class="k">Misfires</div><div class="v num"><span>…</span><small class="sub"></small></div></div>`;
     $("#view").innerHTML = `${top}
       <div class="dash ${live ? "fit" : ""}"><div class="dash-gauges">
@@ -478,7 +497,7 @@
   addEventListener("resize", () => requestAnimationFrame(fitTiles));
   function pidFor(key) {
     if (key === "afr") key = "lambda"; // worked out from lambda
-    return Object.entries(OBD.PIDS).some(([pid, d]) => d[0] === key && S.live.supported.includes(pid));
+    return Object.entries(OBD.PIDS).some(([pid, d]) => (Array.isArray(d[0]) ? d[0].includes(key) : d[0] === key) && S.live.supported.includes(pid));
   }
   function updateDash() {
     const v = S.live.v;
@@ -503,6 +522,12 @@
       $("span", el).textContent = fix(v[k], d);
       el.className = "tile " + (warn ? warn(v[k]) : "");
     }
+    (S.hunt.pins || []).forEach((p, i) => {
+      const el = $("#t_pin" + i);
+      if (el && v["pin" + i] != null) $("span", el).textContent = fix(v["pin" + i], p.kind === "raw" || p.kind === "word" ? 0 : 0);
+    });
+    // a multi-sensor tile shows up the first time its sensor answers
+    if (["ect", "ect2", "iat1", "iat2", "iat3", "cac", "egt"].some((k) => v[k] != null && !$("#t_" + k))) { renderDash(); return; }
     renderMisfires();
     updateRec();
   }
@@ -884,6 +909,222 @@
     g.fillText("rpm", 46, 12);
   }
 
+
+  // ------------------------------------------------------------ HONDA HUNT
+  // Finds Honda-only readings (oil temp first) in the engine computer. Read-only: the only
+  // requests are "22 <hi> <lo>" (ReadDataByIdentifier) to 7E0. Three steps:
+  //   1. scan: ask every ID in a few blocks, keep the ones that answer (parked, ignition on)
+  //   2. record: while driving, re-read the answering IDs next to coolant/intake temps
+  //   3. analyze: rank every byte that behaves like a temperature against coolant; pin one
+  const HUNT_BLOCKS = [[0x2600, 0x26ff], [0x2000, 0x25ff], [0x2700, 0x2fff], [0x1000, 0x1fff],
+    [0x3000, 0x3fff], [0x0100, 0x0fff], [0x4000, 0x4fff], [0xf100, 0xf1ff]];
+  const hx = (n) => n.toString(16).toUpperCase().padStart(4, "0");
+  const blockName = (b) => `${hx(b[0])}–${hx(b[1])}`;
+  const toHex = (arr) => arr.map((x) => x.toString(16).toUpperCase().padStart(2, "0")).join("");
+  const fToC = (f) => (f == null ? null : ((f - 32) * 5) / 9);
+  let huntSavedAt = 0, huntFlushedAt = 0, huntPinAt = 0;
+
+  async function loadHunt() {
+    try {
+      const st = await api("hunt");
+      Object.assign(S.hunt, { found: st.found || {}, done: st.done || [], cursor: st.cursor ?? null, pins: st.pins || [], sampleBytes: st.sample_bytes || 0 });
+    } catch (_) {}
+  }
+  function saveHunt() {
+    huntSavedAt = Date.now();
+    const H = S.hunt;
+    return api("hunt", { method: "PUT", body: { found: H.found, done: H.done, cursor: H.cursor, pins: H.pins } }).catch(() => {});
+  }
+  function pinUnit(p) { return p.kind === "c40" || p.kind === "w10c40" ? "°F" : ""; }
+  function decodePin(bytes, p) {
+    if (!bytes || bytes.length <= p.offset) return null;
+    const b = bytes[p.offset], w = bytes.length > p.offset + 1 ? b * 256 + bytes[p.offset + 1] : null;
+    if (p.kind === "c40") return (b - 40) * 9 / 5 + 32;
+    if (p.kind === "w10c40") return w == null ? null : (w / 10 - 40) * 9 / 5 + 32;
+    if (p.kind === "word") return w;
+    return b;
+  }
+
+  async function huntSweep() {
+    const H = S.hunt;
+    if (!elm || !elm.connected) return toast("Connect first", true);
+    if (!elm.isCan) return toast("Your adapter isn't on CAN, so this can't run", true);
+    H.sweeping = true; H.stop = false; H.msg = "";
+    renderHunt();
+    try {
+      for (const b of HUNT_BLOCKS) {
+        const name = blockName(b);
+        if (H.done.includes(name)) continue;
+        let did = H.cursor && H.cursor.block === name ? H.cursor.next : b[0];
+        let silent = 0;
+        while (did <= b[1]) {
+          if (H.stop || !elm.connected) { H.cursor = { block: name, next: did }; H.msg = "Stopped. Tap Continue to pick up where it left off."; await saveHunt(); return; }
+          if ((did & 0xff) === 0) {
+            const volts = await elm.read("42").catch(() => null);
+            if (volts != null && volts < 12.0) {
+              H.cursor = { block: name, next: did };
+              H.msg = `Paused: battery at ${volts.toFixed(1)} V. Start the engine and tap Continue.`;
+              await saveHunt(); return;
+            }
+          }
+          const chunk = [];
+          for (let k = 0; k < 16 && did <= b[1]; k++, did++) chunk.push(did);
+          const got = await elm.readDids(chunk);
+          let any = false;
+          for (const [h, bytes] of Object.entries(got || {})) if (bytes) { H.found[h] = toHex(bytes); any = true; }
+          silent = any ? 0 : silent + chunk.length;
+          H.cursor = { block: name, next: did };
+          H.progress = { block: name, at: did, from: b[0], to: b[1] };
+          renderHunt(true);
+          if (Date.now() - huntSavedAt > 5000) await saveHunt();
+        }
+        H.done.push(name); H.cursor = null;
+        await saveHunt();
+      }
+      H.msg = "Scan finished.";
+    } catch (e) {
+      H.msg = "Scan stopped: " + e.message;
+    } finally {
+      H.sweeping = false;
+      await saveHunt();
+      renderHunt();
+    }
+  }
+
+  // Called once per dash refresh. Reads pinned readings every few seconds, and while
+  // recording, two of the answering IDs per refresh, next to coolant / intake temps.
+  async function huntTick() {
+    const H = S.hunt;
+    if (!elm || !elm.connected || H.sweeping) return;
+    const now = Date.now();
+    const v = S.live.v;
+    const want = [];
+    if (H.pins.length && now - huntPinAt > 4000) { huntPinAt = now; want.push(...new Set(H.pins.map((p) => p.did))); }
+    const ids = Object.keys(H.found);
+    if (H.tracking && ids.length) for (let k = 0; k < 2; k++) want.push(ids[H.rr++ % ids.length]);
+    if (!want.length) return;
+    const got = await elm.readDids([...new Set(want)]);
+    if (!got) return;
+    H.pins.forEach((p, i) => { const val = decodePin(got[p.did], p); if (val != null) v["pin" + i] = val; });
+    if (H.tracking) {
+      const c = fToC(v.ect ?? v.coolant), ia = fToC(v.iat ?? v.iat1);
+      for (const [h, bytes] of Object.entries(got)) {
+        if (bytes && ids.includes(h)) H.buf.push({ t: now, did: h, hex: toHex(bytes), c: c == null ? null : +c.toFixed(1), i: ia == null ? null : +ia.toFixed(1), rpm: v.rpm == null ? null : Math.round(v.rpm) });
+      }
+      if (H.buf.length && (now - huntFlushedAt > 30000 || H.buf.length > 500)) huntFlush();
+    }
+  }
+  function huntFlush() {
+    const H = S.hunt;
+    huntFlushedAt = Date.now();
+    const rows = H.buf.splice(0);
+    if (!rows.length) return;
+    api("hunt/samples", { method: "POST", body: { samples: rows } })
+      .then(() => { H.sampleBytes = (H.sampleBytes || 0) + JSON.stringify(rows).length; if (S.tab === "settings") renderHunt(); })
+      .catch(() => { H.buf.unshift(...rows); });
+  }
+
+  function pearson(xs, ys) {
+    const n = xs.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+    let sxy = 0, sxx = 0, syy = 0;
+    for (let k = 0; k < n; k++) { const dx = xs[k] - mx, dy = ys[k] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+    return sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0;
+  }
+  // Rank every byte (and 16-bit word) that reads like a temperature, against coolant.
+  function huntRank(rows) {
+    const by = {};
+    for (const r of rows) if (r.c != null && r.hex) (by[r.did] ||= []).push(r);
+    const out = [];
+    for (const [did, rs] of Object.entries(by)) {
+      if (rs.length < 8) continue;
+      const len = Math.min(...rs.map((r) => r.hex.length / 2));
+      const cs = rs.map((r) => r.c);
+      const bytesOf = (r, o) => parseInt(r.hex.slice(o * 2, o * 2 + 2), 16);
+      const tries = [];
+      for (let o = 0; o < len; o++) {
+        tries.push({ o, kind: "c40", vals: rs.map((r) => bytesOf(r, o) - 40) });
+        if (o + 1 < len) tries.push({ o, kind: "w10c40", vals: rs.map((r) => (bytesOf(r, o) * 256 + bytesOf(r, o + 1)) / 10 - 40) });
+      }
+      for (const t of tries) {
+        const lo = Math.min(...t.vals), hi = Math.max(...t.vals);
+        if (lo < -30 || hi > 170 || hi - lo < 5) continue;   // not temperature-like, or never moved
+        const r = pearson(t.vals, cs);
+        if (r < 0.8) continue;
+        const gap = t.vals.reduce((a, x, k) => a + Math.abs(x - cs[k]), 0) / t.vals.length;
+        const last = t.vals[t.vals.length - 1];
+        out.push({ did, offset: t.o, kind: t.kind, r, gap, nowF: last * 9 / 5 + 32, coolantF: cs[cs.length - 1] * 9 / 5 + 32,
+          range: [lo * 9 / 5 + 32, hi * 9 / 5 + 32], n: t.vals.length, copy: gap < 1.5 });
+      }
+    }
+    // likely oil temp: follows coolant closely in shape but isn't an exact copy of it
+    out.sort((a, b) => (a.copy - b.copy) || (b.r - a.r));
+    return out.slice(0, 10);
+  }
+  async function huntAnalyze() {
+    S.hunt.msg = "Analyzing…"; renderHunt();
+    huntFlush();
+    try {
+      const rows = await api("hunt/samples");
+      S.hunt.cands = huntRank(rows);
+      S.hunt.msg = S.hunt.cands.length ? "" : rows.length < 200
+        ? "Not enough data yet. Record a drive from a cold start (15+ minutes) and analyze again."
+        : "Nothing behaves like a temperature yet. Record a drive that starts cold, so temps have to climb.";
+    } catch (e) { S.hunt.msg = e.message; }
+    renderHunt();
+  }
+  async function huntPin(c, name) {
+    S.hunt.pins.push({ name: name || "Oil temp", did: c.did, offset: c.offset, kind: c.kind });
+    await saveHunt();
+    toast("Pinned " + (name || "Oil temp") + " to the Dash");
+    renderHunt();
+  }
+
+  function renderHunt(progressOnly) {
+    const el = $("#huntCard");
+    if (!el) return;
+    const H = S.hunt;
+    const live = S.live.state === "live";
+    const nFound = Object.keys(H.found).length;
+    const blocksLeft = HUNT_BLOCKS.filter((b) => !H.done.includes(blockName(b))).length;
+    const pr = H.progress && H.sweeping ? H.progress : null;
+    const pct = pr ? Math.round(((pr.at - pr.from) / (pr.to - pr.from + 1)) * 100) : 0;
+    if (progressOnly && $("#huntProg")) {
+      $("#huntProg").style.width = pct + "%";
+      $("#huntStat").textContent = `Scanning ${pr.block} · ${nFound} answered`;
+      return;
+    }
+    const mb = ((H.sampleBytes || 0) / 1e6).toFixed(1);
+    el.innerHTML = `
+      <p class="small muted" style="margin-top:0">Looks for Honda-only readings, starting with <b>oil temp</b>. Read-only: it only asks the engine computer questions. The dash pauses while it scans.</p>
+      <div class="row spread small"><b>1 · Scan</b><span class="muted" id="huntStat">${H.sweeping && pr ? `Scanning ${pr.block} · ${nFound} answered` : `${nFound} IDs answered · ${HUNT_BLOCKS.length - blocksLeft}/${HUNT_BLOCKS.length} blocks`}</span></div>
+      ${H.sweeping ? `<div class="bar red" style="margin:8px 0"><b id="huntProg" style="width:${pct}%"></b></div>` : ""}
+      <p class="small faint" style="margin:6px 0">Parked, ignition on (engine running is fine). About 2–4 minutes per block.</p>
+      ${H.sweeping ? `<button class="btn block" id="huntStop">Stop</button>`
+        : blocksLeft ? `<button class="btn primary block" id="huntScan" ${live ? "" : "disabled"}>${nFound || H.cursor ? "Continue scan" : "Scan engine computer"}</button>`
+        : `<p class="small">All blocks scanned.</p>`}
+      <div class="row spread small" style="margin-top:14px"><b>2 · Record a drive</b><span class="muted">${mb} MB recorded</span></div>
+      <p class="small faint" style="margin:6px 0">Start with a cold engine and drive 15+ minutes. Oil warms slower than coolant, which is how it gets spotted.</p>
+      <label class="check"><input type="checkbox" id="huntTrack" ${H.tracking ? "checked" : ""} ${nFound ? "" : "disabled"}> Record while driving</label>
+      <div class="row spread small" style="margin-top:6px"><b>3 · Analyze</b></div>
+      <div class="grid g2" style="margin-top:8px"><button class="btn" id="huntAnalyze">Analyze</button><button class="btn ghost" id="huntClear">Clear recording</button></div>
+      ${H.msg ? `<div class="note small" style="margin-top:10px">${esc(H.msg)}</div>` : ""}
+      ${H.cands && H.cands.length ? `<div class="stack small" style="margin-top:10px">${H.cands.map((c, k) => `
+        <div class="card" style="padding:10px 12px">
+          <div class="row spread"><b>ID ${c.did} · byte ${c.offset}${c.kind === "w10c40" ? "–" + (c.offset + 1) : ""}</b><span class="chip ${c.copy ? "" : "green"}">${c.copy ? "copy of coolant" : "candidate"}</span></div>
+          <div class="muted">Now ${Math.round(c.nowF)}°F (coolant ${Math.round(c.coolantF)}°F) · ranged ${Math.round(c.range[0])}–${Math.round(c.range[1])}°F · match ${c.r.toFixed(2)} · ${c.n} reads</div>
+          <div class="row" style="margin-top:8px"><input class="inp" data-pinname="${k}" value="Oil temp" style="min-height:36px;padding:6px 10px"><button class="btn small" data-pin="${k}">Pin to Dash</button></div>
+        </div>`).join("")}</div>` : ""}
+      ${H.pins.length ? `<div class="row spread small" style="margin-top:14px"><b>Pinned</b></div>${H.pins.map((p, i) => `
+        <div class="row spread small" style="margin-top:6px"><span>${esc(p.name)} <span class="faint">· ID ${p.did} byte ${p.offset}</span></span><button class="btn ghost small" data-unpin="${i}">Remove</button></div>`).join("")}` : ""}`;
+    $("#huntScan")?.addEventListener("click", huntSweep);
+    $("#huntStop")?.addEventListener("click", () => { H.stop = true; });
+    $("#huntTrack")?.addEventListener("change", (e) => { H.tracking = e.target.checked; if (!H.tracking) huntFlush(); });
+    $("#huntAnalyze").onclick = huntAnalyze;
+    $("#huntClear").onclick = async () => { await api("hunt/samples", { method: "DELETE" }).catch(() => {}); H.sampleBytes = 0; H.cands = null; H.msg = "Recording cleared."; renderHunt(); };
+    $$("[data-pin]", el).forEach((b) => (b.onclick = () => huntPin(H.cands[+b.dataset.pin], $(`[data-pinname="${b.dataset.pin}"]`, el).value.trim())));
+    $$("[data-unpin]", el).forEach((b) => (b.onclick = async () => { H.pins.splice(+b.dataset.unpin, 1); await saveHunt(); renderHunt(); }));
+  }
+
   // ------------------------------------------------------------ SETUP
   async function renderSettings() {
     try { S.settings = await api("settings"); } catch (e) { return; }
@@ -916,6 +1157,8 @@
         <div class="row spread"><span>Bluetooth in this browser</span>${elm ? '<span class="chip green">Yes</span>' : '<span class="chip">No</span>'}</div>
         <div class="note">Live data needs <b>both</b>. On iPhone use the <b>Bluefy</b> browser; on a laptop use Chrome or Edge. For HTTPS, use the Tailscale address (see the README). The Log, Link and Trips tabs work anywhere.</div>
       </div>
+      <h2>Honda hunt</h2>
+      <div class="card" id="huntCard"></div>
       <h2>Data</h2>
       <div class="card grid g2">
         <a class="btn" href="/api/export.md?tzo=${tzo()}" download>${ICON.down} Log (.md)</a>
@@ -928,6 +1171,7 @@
       rows.insertAdjacentHTML("beforeend", remRow({ category: "", miles: 0, months: 0 }, rows.children.length));
     };
     $("#remAdd").onclick = remAddRow;
+    renderHunt();
     $("#remRows").addEventListener("click", (e) => { if (e.target.closest("[data-rm]")) e.target.closest(".rem-row").remove(); });
     // button[...] only: <html data-theme> matches a bare [data-theme], which turned every tap on
     // this page into a theme change + full redraw and made the fields impossible to type into.
@@ -1020,7 +1264,7 @@
       return;
     }
     if (S.status.auth && !S.status.authed) return renderLogin();
-    await loadLink();
+    await Promise.all([loadLink(), loadHunt()]);
     setCarName();
     show(location.hash.slice(1) || "dash");
     syncQueue();

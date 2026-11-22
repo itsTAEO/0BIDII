@@ -103,6 +103,24 @@ test("mode 06 misfire counters per cylinder", () => {
   assert.ok(["A2", "A3", "A4", "A5"].every((x) => sup.includes(x)));
 });
 
+test("Honda multi-sensor temps: ECT (67) and intake sensors (68)", () => {
+  const ect = OBD.decodePid("4167 01 7B 00", "67");
+  assert.equal(ect.ect, 181.4);          // 0x7B = 123 -> 83 C
+  assert.equal(ect.ect2, null);           // sensor 2 not present
+  const iat = OBD.decodePid("4168 03 3C 46 00 00 00 00", "68");
+  assert.equal(iat.iat1, 68);             // 20 C
+  assert.equal(iat.iat2, 86);             // 30 C
+  assert.equal(iat.iat3, null);
+  assert.equal(OBD.decodePid("413C 11 94", "3C"), 770); // 4500/10 - 40 = 410 C = 770 F
+});
+
+test("UDS 22 replies: data, refusal, busy", () => {
+  assert.deepEqual(OBD.didBytes("62 26 14 5A 01\r>", "2614"), [0x5a, 0x01]);
+  assert.equal(OBD.didBytes("7F 22 31\r>", "2614"), null);
+  assert.equal(OBD.didBytes("7F 22 78\r>", "2614"), "pending");
+  assert.deepEqual(OBD.didBytes("00A\r0:62F190314847\r1:46453145\r>", "F190"), [0x31, 0x48, 0x47, 0x46, 0x45, 0x31, 0x45]);
+});
+
 test("multi-PID reply: one module, single frame", () => {
   const v = OBD.decodeMulti("410C1AF80D3C0B1E\r", ["0C", "0D", "0B"]);
   assert.equal(v["0C"], 1726);
@@ -140,4 +158,26 @@ test("readMany falls back to one PID at a time and survives a bad PID", async ()
   const v = await elm.readMany(["0C", "0D", "0B", "11", "04", "05", "0F"]);
   assert.deepEqual(sent, ["010C0D0B110405", "010F"]); // max 6 per request
   assert.equal(v["0C"], 1000);
+});
+
+test("multi-PID reply with a multi-sensor PID: real reply lengths keep the walk aligned", () => {
+  // 0C (2 bytes), 67 (3 bytes on the wire), 0B (1 byte), 68 (7 bytes on the wire)
+  // 18 bytes: 41 | 0C 0FA0 | 67 01 81 00 | 0B 1E | 68 03 3C 46 00 00 00 00
+  const raw = "012\r0:410C0FA06701\r1:81000B1E68033C\r2:46000000000000\r";
+  const v = OBD.decodeMulti(raw, ["0C", "67", "0B", "68"]);
+  assert.equal(v["0C"], 1000);
+  assert.equal(Math.round(v["67"].ect), 192); // 0x81 = 129 -> 89 C = 192 F
+  assert.equal(v["67"].ect2, null);
+  assert.equal(v["0B"], 30);
+  assert.equal(v["68"].iat1, 68);
+  assert.equal(v["68"].iat2, 86);
+});
+
+test("readMany puts long variable-format PIDs last in a multi request", async () => {
+  const elm = new OBD.ElmLink();
+  elm.connected = true; elm.multi = true;
+  const sent = [];
+  elm.cmd = async (t) => { sent.push(t); return ""; };
+  await elm.readMany(["67", "0C", "68", "0D"]);
+  assert.deepEqual(sent, ["010C0D6768"]);
 });

@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 APP_ID = "0bidii"
 
 log = logging.getLogger("0bidii")
@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS dtc_events (
 SAMPLE_KEYS = {
     "rpm", "speed", "coolant", "iat", "load", "throttle", "map", "boost", "maf", "fuel",
     "voltage", "oil_temp", "ambient", "odometer", "stft", "ltft", "timing", "baro",
-    "lambda", "afr", "lambda_cmd", "gap",
+    "lambda", "afr", "lambda_cmd", "gap", "ect", "ect2", "iat1", "iat2", "cat",
 }
 
 # CSV columns: stored key -> header with its unit. Fixed order so related readings sit together.
@@ -140,7 +140,8 @@ CSV_COLUMNS = [
     ("rpm", "rpm"), ("speed", "speed_mph"), ("throttle", "throttle_pct"), ("load", "load_pct"),
     ("map", "map_kpa"), ("baro", "baro_kpa"), ("boost", "boost_psi"), ("maf", "maf_gs"),
     ("timing", "timing_deg"), ("stft", "stft_pct"), ("ltft", "ltft_pct"), ("lambda", "lambda"),
-    ("lambda_cmd", "lambda_target"), ("afr", "afr"), ("coolant", "coolant_f"), ("iat", "iat_f"),
+    ("lambda_cmd", "lambda_target"), ("afr", "afr"), ("coolant", "coolant_f"), ("ect", "ect_f"),
+    ("ect2", "ect2_f"), ("iat", "iat_f"), ("iat1", "iat1_f"), ("iat2", "iat2_f"), ("cat", "catalyst_f"),
     ("oil_temp", "oil_temp_f"), ("ambient", "ambient_f"), ("fuel", "fuel_pct"), ("voltage", "voltage_v"),
     ("odometer", "odometer_mi"), ("gap", "gap_s"),
 ]
@@ -214,6 +215,54 @@ class Store:
     def set_kv(self, key: str, value) -> None:
         with self.lock, self.conn() as c:
             c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", (key, json.dumps(value)))
+
+    # Honda hunt: scan progress, what answered, pinned readings (kv) + samples (append-only file)
+    HUNT_MAX_SAMPLES_BYTES = 40 * 1024 * 1024
+
+    def hunt(self) -> dict:
+        st = self.kv("hunt", {}) or {}
+        f = self.dir / "hunt-samples.jsonl"
+        st["sample_bytes"] = f.stat().st_size if f.exists() else 0
+        return st
+
+    def put_hunt(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ApiError(400, "Expected an object")
+        keep = {k: body[k] for k in ("found", "done", "cursor", "pins", "notes") if k in body}
+        if len(json.dumps(keep)) > 4 * 1024 * 1024:
+            raise ApiError(413, "Hunt state too large")
+        self.set_kv("hunt", keep)
+        return self.hunt()
+
+    def add_hunt_samples(self, body: dict) -> dict:
+        rows = body.get("samples") if isinstance(body, dict) else None
+        if not isinstance(rows, list):
+            raise ApiError(400, "Expected {samples: [...]}")
+        f = self.dir / "hunt-samples.jsonl"
+        if f.exists() and f.stat().st_size > self.HUNT_MAX_SAMPLES_BYTES:
+            raise ApiError(413, "Hunt samples are full. Clear them in Setup to start over.")
+        with self.lock, f.open("a") as fh:
+            for r in rows[:5000]:
+                if isinstance(r, dict):
+                    fh.write(json.dumps(r, separators=(",", ":")) + "\n")
+        return {"ok": True, "added": min(len(rows), 5000)}
+
+    def hunt_samples(self) -> list:
+        f = self.dir / "hunt-samples.jsonl"
+        if not f.exists():
+            return []
+        out = []
+        for line in f.read_text().splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return out
+
+    def clear_hunt_samples(self) -> None:
+        f = self.dir / "hunt-samples.jsonl"
+        if f.exists():
+            f.unlink()
 
     # records
     def record_dict(self, row: sqlite3.Row) -> dict:
@@ -953,6 +1002,20 @@ def make_handler(store: Store, web_dir: Path, password: str):
                     return self.json(store.dtc_events(int(num(qs.get("limit")) or 50)))
                 if method == "POST":
                     return self.json(store.add_dtc_event(self.body_json()), 201)
+            if parts[0] == "hunt":
+                if len(parts) == 1:
+                    if method == "GET":
+                        return self.json(store.hunt())
+                    if method == "PUT":
+                        return self.json(store.put_hunt(self.body_json()))
+                if parts == ["hunt", "samples"]:
+                    if method == "GET":
+                        return self.json(store.hunt_samples())
+                    if method == "POST":
+                        return self.json(store.add_hunt_samples(self.body_json()))
+                    if method == "DELETE":
+                        store.clear_hunt_samples()
+                        return self.json({"ok": True})
             raise ApiError(404, "Unknown API route")
 
     return Handler

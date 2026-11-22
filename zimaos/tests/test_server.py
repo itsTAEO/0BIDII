@@ -190,6 +190,21 @@ def test_settings(app):
     assert s["reminders"] == [{"category": "Brakes", "miles": 20000, "months": 0}]
 
 
+def test_hunt_state_and_samples(app):
+    url, _ = app
+    assert req(url + "/api/hunt")["sample_bytes"] == 0
+    st = req(url + "/api/hunt", "PUT", {"found": {"2614": "5A 01"}, "done": ["2600-26FF"], "junk": 1,
+                                        "pins": [{"name": "Oil temp", "did": "2614", "offset": 0, "kind": "c40"}]})
+    assert st["found"] == {"2614": "5A 01"} and "junk" not in st and st["pins"][0]["did"] == "2614"
+    req(url + "/api/hunt/samples", "POST", {"samples": [{"t": 1, "did": "2614", "hex": "5A01", "ect": 80}]})
+    req(url + "/api/hunt/samples", "POST", {"samples": [{"t": 2, "did": "2614", "hex": "5C01", "ect": 82}]})
+    rows = req(url + "/api/hunt/samples")
+    assert [r["t"] for r in rows] == [1, 2]
+    assert req(url + "/api/hunt")["sample_bytes"] > 0
+    req(url + "/api/hunt/samples", "DELETE")
+    assert req(url + "/api/hunt/samples") == []
+
+
 def test_csv_blanks_and_gap_marker(app):
     url, _ = app
     t0 = 1_760_000_000_000
