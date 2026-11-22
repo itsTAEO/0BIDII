@@ -43,11 +43,24 @@
     "44": ["lambda_cmd", 2, (b) => ((b[0] * 256 + b[1]) * 2) / 65536, "Commanded lambda"],
     "46": ["ambient", 1, (b) => cToF(b[0] - 40), "Ambient"],
     "5C": ["oil_temp", 1, (b) => cToF(b[0] - 40), "Oil temp"],
+    // Multi-sensor temps. First byte says which sensors exist; keys whose sensor is missing stay null.
+    // Hondas answer 67/68 (ECT and the intake sensors) where 05/0F can lag or average.
+    "67": [["ect", "ect2"], 2, (b) => ({
+      ect: b[0] & 1 ? cToF(b[1] - 40) : null,
+      ect2: b[0] & 2 && b.length > 2 ? cToF(b[2] - 40) : null }), "Coolant temp sensors (ECT)"],
+    "68": [["iat1", "iat2", "iat3"], 2, (b) => {
+      const t = (i) => (b.length > i && b[i] !== 0 && b[i] !== 0xff ? cToF(b[i] - 40) : null);
+      return { iat1: b[0] & 1 ? t(1) : null, iat2: b[0] & 2 ? t(2) : null, iat3: b[0] & 4 ? t(3) : null };
+    }, "Intake air temp sensors"],
+    "3C": ["cat", 2, (b) => cToF((b[0] * 256 + b[1]) / 10 - 40), "Catalyst temp (B1S1)"],
+    "3E": ["cat2", 2, (b) => cToF((b[0] * 256 + b[1]) / 10 - 40), "Catalyst temp (B1S2)"],
+    "77": ["cac", 2, (b) => (b[0] & 1 ? cToF(b[1] - 40) : null), "Charge air cooler temp"],
+    "78": ["egt", 3, (b) => (b[0] & 1 ? cToF((b[1] * 256 + b[2]) / 10 - 40) : null), "Exhaust gas temp (B1S1)"],
     "A6": ["odometer", 4, (b) => (((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3]) / 10 * KMH_TO_MPH, "Odometer"],
   };
 
   // Readings worth asking for directly when the supported-PID bitmaps leave them out.
-  const PROBE = ["0B", "33", "2F", "A6", "42", "0D", "0C", "34", "24", "44"];
+  const PROBE = ["0B", "33", "2F", "A6", "42", "0D", "0C", "34", "24", "44", "67", "68", "5C"];
 
   const ERRORS = ["NO DATA", "ERROR", "UNABLE TO CONNECT", "STOPPED", "CAN ERROR", "BUS INIT", "BUS BUSY",
     "FB ERROR", "DATA ERROR", "BUFFER FULL", "LV RESET", "ACT ALERT", "?"];
@@ -170,6 +183,23 @@
       out.push({ cyl: n, current: cur ? cur.value : null, average: avg ? avg.value : null });
     }
     return out;
+  }
+
+  // Honda manufacturer data: bytes after "62 <hi> <lo>" in a UDS 0x22 reply, or null.
+  // Returns "pending" for 7F 22 78 (module busy) so the caller can ask again.
+  function didBytes(raw, hex4) {
+    hex4 = hex4.toUpperCase();
+    for (const msg of messages(raw)) {
+      const i = msg.indexOf("62" + hex4);
+      if (i !== -1 && i % 2 === 0) {
+        const hex = msg.slice(i + 6);
+        const out = [];
+        for (let j = 0; j + 1 < hex.length; j += 2) out.push(parseInt(hex.slice(j, j + 2), 16));
+        return out;
+      }
+      if (msg.startsWith("7F2278")) return "pending";
+    }
+    return null;
   }
 
   function dtcCode(hex4) {
@@ -381,6 +411,30 @@
       return cyls.length ? cyls : null;
     }
 
+    // Read Honda data identifiers from the engine computer (11-bit 7E0). Read-only: the only
+    // request built here is "22 <hi> <lo>" (UDS ReadDataByIdentifier). Header goes back to
+    // the normal broadcast (7DF) afterwards. Returns { "2614": [bytes] | null, ... }.
+    async readDids(dids) {
+      if (!this.isCan) return null;
+      const out = {};
+      await this.cmd("ATSH7E0", 1500);
+      try {
+        for (const did of dids) {
+          const h = (typeof did === "number" ? did.toString(16) : did).toUpperCase().padStart(4, "0");
+          if (!/^[0-9A-F]{4}$/.test(h)) continue;
+          let v = didBytes(await this.cmd("22" + h, 1500).catch(() => ""), h);
+          if (v === "pending") {
+            await new Promise((r) => setTimeout(r, 300));
+            v = didBytes(await this.cmd("22" + h, 2500).catch(() => ""), h);
+          }
+          out[h] = Array.isArray(v) ? v : null;
+        }
+      } finally {
+        await this.cmd("ATSH7DF", 1500).catch(() => {});
+      }
+      return out;
+    }
+
     async clearCodes() {
       const r = await this.cmd("04", 8000);
       if (!lines(r).some((l) => l.replace(/\s/g, "").startsWith("44"))) throw new Error("The car didn't confirm the clear (" + (lines(r)[0] || "no reply") + ")");
@@ -393,5 +447,5 @@
     }
   }
 
-  return { SERVICES, describeBleError, mode06Records, misfiresFrom, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
+  return { SERVICES, describeBleError, mode06Records, misfiresFrom, didBytes, PIDS, lines, isError, messages, pidBytes, decodePid, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
 });
