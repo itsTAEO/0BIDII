@@ -11,12 +11,15 @@ logs/
 captures/
 receipts/
 
-# Python
+# Rust
+target/
+vendor/
+vendor-config.toml
+
+# Python (drivehud/drivehud_textures.py)
 __pycache__/
 *.py[cod]
 .venv/
-venv/
-*.egg-info/
 
 # Node
 node_modules/

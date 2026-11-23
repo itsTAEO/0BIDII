@@ -24,6 +24,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.11.0" date="2026-11-23">
+      <description>
+        <p>Rewritten in Rust: one native binary with the same dashboard, Service safety checks, Link phone app and Claude connector. Opens in your browser.</p>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-11-16">
       <description>
         <p>0BIDII Link merged in: fuel, range, mileage, oil life, warning lights and battery on your phone, HondaLink style. Read-only.</p>

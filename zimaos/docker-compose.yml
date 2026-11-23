@@ -1,12 +1,12 @@
 # 0BIDII for ZimaOS — paste into: App Store → "+" → Install a customized app → Import → Docker Compose
-# Expects the app files at /DATA/AppData/0bidii/app (see README). Data lives in /DATA/AppData/0bidii/data.
+# Expects the server binary at /DATA/AppData/0bidii/app/0bidii-zima (see README). Data lives in /DATA/AppData/0bidii/data.
 name: 0bidii
 services:
   0bidii:
-    image: python:3.12-alpine
+    image: alpine:3.22
     container_name: 0bidii
     restart: unless-stopped
-    command: ["python", "-u", "/app/server.py"]
+    command: ["/app/0bidii-zima"]
     environment:
       OBIDII_DATA: /data
       OBIDII_PASSWORD: ""          # optional: set one to require a login
@@ -17,7 +17,7 @@ services:
       - /DATA/AppData/0bidii/app:/app:ro
       - /DATA/AppData/0bidii/data:/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/status', timeout=3)"]
+      test: ["CMD", "/app/0bidii-zima", "healthcheck"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -36,7 +36,7 @@ services:
       volumes:
         - container: /app
           description:
-            en_us: 0BIDII app files
+            en_us: 0BIDII server binary
         - container: /data
           description:
             en_us: Database, receipts and settings (back this up)

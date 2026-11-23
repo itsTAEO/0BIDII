@@ -1,58 +1,56 @@
 app-id: io.github.zerobidii.ZeroBIDII
-# GNOME runtime: brings GTK 4, WebKitGTK 6 and PyGObject for the app window
-runtime: org.gnome.Platform
-runtime-version: '50'
-sdk: org.gnome.Sdk
+# No toolkit needed: 0BIDII is one Rust binary that serves its dashboard to your browser
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: 0bidii
 
 finish-args:
-  # The app window
-  - --socket=wayland
-  - --socket=fallback-x11
-  - --share=ipc
   # Serial ports (/dev/rfcomm*, /dev/ttyUSB*). Flatpak has no narrower serial permission.
   - --device=all
-  # Drive logs and discovery reports
+  # Drive logs, discovery reports, settings
   - --filesystem=~/0BIDII:create
   # Lets `0bidii claude-setup --write` add the connector to Claude Desktop
   - --filesystem=xdg-config/Claude:create
-  # Only for "Open in browser": lets your browser reach the dash at 127.0.0.1
-  # (the app window itself works without it).
-  # The server binds to localhost and rejects non-local Host headers; the app
-  # never contacts the internet.
+  # Your browser reaches the dash at 127.0.0.1, and Link can share to your phone on the LAN.
+  # The dash binds to localhost and rejects non-local Host headers; the app never contacts
+  # the internet on its own.
   - --share=network
   # Connect to a paired adapter straight over Bluetooth (RFCOMM sockets). Pairing
   # itself happens in your system Bluetooth settings: the sandbox has no bluetoothctl.
   - --allow=bluetooth
 
-modules:
-  - python3-deps.json
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/0bidii/cargo
 
+modules:
   - name: 0bidii
     buildsystem: simple
     build-commands:
-      - install -d ${FLATPAK_DEST}/lib/0bidii/zerobidii
-      - install -m644 zerobidii/*.py ${FLATPAK_DEST}/lib/0bidii/zerobidii/
-      - install -d ${FLATPAK_DEST}/lib/0bidii/zerobidii/link ${FLATPAK_DEST}/lib/0bidii/zerobidii/web
-      - install -m644 zerobidii/link/*.py ${FLATPAK_DEST}/lib/0bidii/zerobidii/link/
-      - install -m644 zerobidii/web/*.html zerobidii/web/*.png ${FLATPAK_DEST}/lib/0bidii/zerobidii/web/
-      - install -Dm755 packaging/flatpak/0bidii.sh ${FLATPAK_DEST}/bin/0bidii
+      # build.sh vendored every crate into vendor/, so this runs offline like Flathub requires
+      - mkdir -p .cargo && cp vendor-config.toml .cargo/config.toml
+      - cargo build --release --offline --locked -p zerobidii
+      - install -Dm755 target/release/0bidii ${FLATPAK_DEST}/bin/0bidii
       - install -Dm755 packaging/flatpak/0bidii-launch.sh ${FLATPAK_DEST}/bin/0bidii-launch
       - install -Dm644 packaging/flatpak/${FLATPAK_ID}.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
       - install -Dm644 packaging/flatpak/${FLATPAK_ID}.metainfo.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
       - install -Dm644 packaging/flatpak/${FLATPAK_ID}.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
-      # Fail the build early if anything is missing or the wheels don't match the runtime's Python
-      - PYTHONPATH=${FLATPAK_DEST}/lib/0bidii python3 -c "import zerobidii.cli, zerobidii.link.server, zerobidii.mcp_server, zerobidii.webdash, zerobidii.bluetooth, zerobidii.appwindow, serial, rich; import importlib.resources as r; assert r.files('zerobidii').joinpath('web/dash.html').is_file(); print('0bidii import check OK')"
+      # Fail the build early if the binary doesn't run in the runtime
+      - ${FLATPAK_DEST}/bin/0bidii --version
     sources:
       - type: dir
         path: ../..
         skip:
-          - .venv
+          - target
           - build-dir
           - .flatpak-builder
           - repo
-          - tests
           - 0bidii.flatpak
           - "*.rpm"
+          - dist
           - dist-rpm
           - .git

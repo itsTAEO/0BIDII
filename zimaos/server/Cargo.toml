@@ -1,0 +1,31 @@
+[package]
+name = "obidii-zima"
+version = "2.0.0"
+description = "0BIDII on ZimaOS: self-hosted OBD dashboard, Link status and maintenance log"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "0bidii-zima"
+path = "src/main.rs"
+
+[dependencies]
+zb-httpd = { path = "../../crates/httpd", features = ["tls"] }
+serde_json.workspace = true
+indexmap.workspace = true
+chrono.workspace = true
+regex.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
+hmac = "0.12.1"
+sha2 = "0.10.9"
+include_dir = "0.7.4"
+getrandom = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+ureq = { version = "2", features = ["json"] }
