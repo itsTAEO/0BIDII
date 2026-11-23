@@ -1,7 +1,7 @@
 // node --test tests/test_obd.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const OBD = require("../app/web/obd.js");
+const OBD = require("../web/obd.js");
 
 test("decodes common PIDs (headers off, spaces off)", () => {
   assert.equal(OBD.decodePid("410C1AF8\r\r>", "0C"), 1726);

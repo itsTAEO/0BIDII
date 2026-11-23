@@ -1,0 +1,35 @@
+[package]
+name = "zerobidii"
+version = "0.11.0"
+description = "OBD-II live data, logging, safety-checked service tools, a Claude connector and 0BIDII Link (HondaLink-style phone app) for a 2023 Civic Si"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+default-run = "0bidii"
+
+[[bin]]
+name = "0bidii"
+path = "src/main.rs"
+
+[dependencies]
+zb-httpd = { path = "../httpd" }
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+chrono.workspace = true
+regex.workspace = true
+clap = { version = "4", features = ["derive", "wrap_help"] }
+csv = "1"
+crossterm = "0.28"
+ctrlc = "3"
+getrandom = "0.2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+serialport = { version = "4", default-features = false }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

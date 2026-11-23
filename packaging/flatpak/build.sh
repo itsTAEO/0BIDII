@@ -11,6 +11,10 @@ cd "$ROOT"
 need() { command -v "$1" >/dev/null 2>&1 || { echo "Missing '$1'. Install it first, e.g.: $2"; exit 1; }; }
 need flatpak "sudo apt install flatpak   |   sudo dnf install flatpak   |   sudo pacman -S flatpak"
 need flatpak-builder "sudo apt install flatpak-builder   |   sudo dnf install flatpak-builder   |   sudo pacman -S flatpak-builder"
+need cargo "install Rust from https://rustup.rs (only used here to vendor the crates)"
+
+# The sandboxed build has no network: hand it every crate up front.
+cargo vendor --locked --versioned-dirs vendor > vendor-config.toml
 
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 

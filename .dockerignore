@@ -1,0 +1,10 @@
+target
+vendor
+dist
+dist-rpm
+build-dir
+.flatpak-builder
+repo
+.git
+*.flatpak
+*.rpm

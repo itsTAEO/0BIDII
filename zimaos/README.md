@@ -10,27 +10,44 @@ Your whole 0BIDII setup, hosted on XNAS2. Nothing to install on the laptop or th
 | **Trips** | Every drive: distance, top speed, max boost, a chart, CSV download. | Any browser |
 | **Setup** | Car info, odometer, oil interval, service reminders, dark/light. | Any browser |
 
-The server is plain Python (standard library only). It runs on the stock `python:3.12-alpine` image, so there's no build step and nothing custom to pull.
+The server is one small Rust program with the web app built in (`0bidii-zima`, about 6 MB). It runs on the stock `alpine` image, so there's nothing custom to pull and no build step on the NAS.
 
 ---
 
+## 0. Get the bundle
+
+Build `0bidii-zima.zip` on the laptop (Fedora, from the repo folder):
+
+```bash
+./zimaos/package.sh          # → dist/0bidii-zima.zip
+```
+
+It builds a static Linux binary inside the `rust:alpine` container (Docker or Podman), so you don't need a Rust toolchain set up for it. Every push to GitHub also builds it: Actions → the latest run → **0bidii-zima** artifact.
+
 ## 1. Put the files on XNAS2
 
-You need this folder on the server: `/DATA/AppData/0bidii/app/server.py`, plus `app/web/…`.
+You need this file on the server: `/DATA/AppData/0bidii/app/0bidii-zima`.
 
 **Option A: ZimaOS Files (no terminal).**
 1. Open **Files** and go to `AppData`.
-2. Upload `0bidii-zima.zip` there and **Extract**. The zip already contains a `0bidii` folder, so you end up with `AppData/0bidii/app/server.py`. If Files nests it as `0bidii-zima/0bidii/…`, move the inner `0bidii` up into `AppData`.
+2. Upload `0bidii-zima.zip` there and **Extract**. The zip already contains a `0bidii` folder, so you end up with `AppData/0bidii/app/0bidii-zima`. If Files nests it as `0bidii-zima/0bidii/…`, move the inner `0bidii` up into `AppData`.
 
 **Option B: SSH from your laptop.**
 ```bash
 scp 0bidii-zima.zip root@xnas2.local:/DATA/AppData/
 ssh root@xnas2.local
 cd /DATA/AppData
-docker run --rm -v "$PWD":/w -w /w python:3.12-alpine python -m zipfile -e 0bidii-zima.zip .
-ls 0bidii/app/server.py     # should exist
+docker run --rm -v "$PWD":/w -w /w alpine:3.22 unzip -o 0bidii-zima.zip
+ls -l 0bidii/app/0bidii-zima     # should exist and be executable
 ```
-(That uses Python's own unzipper inside a throwaway container, because ZimaOS may not ship `unzip`.)
+(That uses busybox's `unzip` inside a throwaway container, because ZimaOS may not ship `unzip`.)
+
+### Coming from the Python version?
+
+Your data folder (`/DATA/AppData/0bidii/data`: database, receipts, login secret) works as is: same database, same files, and you stay logged in. Two things change:
+
+1. In `AppData/0bidii/app`, delete `server.py` and the `web` folder, and put `0bidii-zima` there instead (step 1).
+2. In ZimaOS, edit the app (or re-import `docker-compose.yml`): image `alpine:3.22`, command `/app/0bidii-zima`, healthcheck `/app/0bidii-zima healthcheck`.
 
 ## 2. Install the app
 
@@ -89,7 +106,9 @@ This also gets you to XNAS2 from the car on cellular.
 
 ## Updating
 
-Replace `/DATA/AppData/0bidii/app` with the new version and restart the app in ZimaOS. Your data is in `/DATA/AppData/0bidii/data` and isn't touched.
+Replace `/DATA/AppData/0bidii/app/0bidii-zima` with the new one and restart the app in ZimaOS. Your data is in `/DATA/AppData/0bidii/data` and isn't touched.
+
+Rather build an image? `docker build -f zimaos/Dockerfile -t 0bidii-zima .` from the repo root makes a self-contained one (binary inside, same env variables).
 
 ## Backups
 
@@ -110,8 +129,8 @@ That folder is the one to back up. The .zip export is also a full human-readable
 ## Dev
 
 ```bash
-OBIDII_DATA=/tmp/obd OBIDII_PORT=8780 python3 app/server.py   # run locally
-python3 -m pytest -q tests/test_server.py                       # server tests
-node --test tests/test_obd.js                                   # OBD parser tests
-python3 tools/make_logo.py app/web/icons --from-existing        # rebuild icons from logo-mark.svg
+OBIDII_DATA=/tmp/obd OBIDII_WEB=zimaos/web cargo run -p obidii-zima   # run locally; OBIDII_WEB serves web/ live from disk
+cargo test -p obidii-zima                                              # server tests
+node --test zimaos/tests/test_obd.js                                   # OBD parser tests
+cargo run -p xtask -- zima-icons zimaos/web/icons                      # rebuild icons from logo-mark.svg
 ```

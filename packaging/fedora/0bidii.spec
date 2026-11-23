@@ -1,25 +1,27 @@
 %global app_id io.github.zerobidii.ZeroBIDII
+# Release builds are already stripped and carry no debug info
+%global debug_package %{nil}
 
 Name:           0bidii
-Version:        0.10.0
+Version:        0.11.0
 Release:        1%{?dist}
 Summary:        OBD-II live data, logging and safety-checked service tools for a Civic Si
 
 License:        MIT
+# Made by packaging/fedora/build-rpm.sh: the repo plus vendor/ (every Rust crate), so the build runs offline
 Source0:        %{name}-%{version}.tar.gz
 
-BuildArch:      noarch
-BuildRequires:  python3-devel
+ExclusiveArch:  x86_64 aarch64
+BuildRequires:  rust >= 1.85
+BuildRequires:  cargo
+BuildRequires:  gcc
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
 
-# Runtime deps (pyserial, rich, mcp) are generated from pyproject.toml.
 # bluetoothctl powers the in-app pairing mode
-Requires:       python3-gobject
-Requires:       gtk4
-Requires:       webkitgtk6.0
 Recommends:     bluez
-Recommends:     python3-qrcode
+# The app window is Chromium/Chrome/Edge/Brave in app mode; without one it opens as a browser tab
+Suggests:       chromium
 Suggests:       bluez-deprecated
 
 Obsoletes:      civic-obd < 0.5.0
@@ -28,24 +30,22 @@ Obsoletes:      0bidi < 0.7.0
 Provides:       0bidi = %{version}-%{release}
 
 %description
-0BIDII: live gauges (browser and terminal), in-app Bluetooth pairing, CSV drive logging, trouble codes and a
-Claude Desktop connector for a 2023 Honda Civic Si, using an ELM327 adapter
-such as the Veepeak OBDCheck BLE. Read-only by default. Clearing codes, module resets and expert writes need the car
-stopped, engine off, battery 12 V+ and a typed confirmation; ECU flashing is never sent.
+0BIDII: live gauges (browser and terminal), in-app Bluetooth pairing, CSV drive logging, trouble codes,
+0BIDII Link (fuel, range, mileage, oil life and warning lights on your phone) and a Claude Desktop
+connector for a 2023 Honda Civic Si, using an ELM327 adapter such as the Veepeak OBDCheck BLE.
+Read-only by default. Clearing codes, module resets and expert writes need the car stopped, engine off,
+battery 12 V+ and a typed confirmation; ECU flashing is never sent.
 
 %prep
 %autosetup -n %{name}-%{version}
-
-%generate_buildrequires
-%pyproject_buildrequires -x test
+mkdir -p .cargo
+cp vendor-config.toml .cargo/config.toml
 
 %build
-%pyproject_wheel
+cargo build --release --offline --locked -p zerobidii
 
 %install
-%pyproject_install
-%pyproject_save_files -l zerobidii
-
+install -Dpm 0755 target/release/0bidii %{buildroot}%{_bindir}/0bidii
 install -Dpm 0755 packaging/fedora/0bidii-launch %{buildroot}%{_bindir}/0bidii-launch
 desktop-file-install --dir=%{buildroot}%{_datadir}/applications \
     packaging/flatpak/%{app_id}.desktop
@@ -57,11 +57,11 @@ install -Dpm 0644 packaging/flatpak/%{app_id}.svg \
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/%{app_id}.desktop
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xml
-%pyproject_check_import
 export OBIDI_HOME=$(mktemp -d)
-%pytest -v tests
+cargo test --release --offline --locked -p zerobidii -p zb-httpd
 
-%files -f %{pyproject_files}
+%files
+%license LICENSE
 %doc README.md
 %{_bindir}/0bidii
 %{_bindir}/0bidii-launch
@@ -70,6 +70,12 @@ export OBIDI_HOME=$(mktemp -d)
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 
 %changelog
+* Mon Nov 23 2026 0BIDII contributors - 0.11.0-1
+- Rewritten in Rust: one native binary, no Python or GTK/WebKit needed
+- Same dashboard, terminal cluster, Service safety checks, Link phone app and Claude connector
+- App window is Chromium/Chrome/Edge/Brave app mode, or a browser tab
+- Reads the existing ~/0BIDII settings, Link state and logs as they are
+
 * Mon Nov 16 2026 0BIDII contributors - 0.10.0-1
 - 0BIDII Link merged in: fuel, range, mileage, oil life, warning lights and battery, HondaLink style
 - iPhone-friendly Link web app: share from the Phone button, a car box (`0bidii link serve --push`) or a relay (`0bidii link relay`)

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Fake BlueZ bluetoothctl for tests: one VEEPEAK adapter (PIN 1234) and a pair of headphones.
+STATE="${FAKE_BT_STATE:-/tmp/fake_bt_paired}"
+VEE="00:1D:A5:68:98:8B"
+PHONES="AA:BB:CC:DD:EE:FF"
+C=$'\e[0;92m'
+R=$'\e[0m'
+paired=0
+[ -e "$STATE" ] && paired=1
+
+if [ "$1" = "--timeout" ]; then shift 2; fi
+args="$*"
+
+case "$args" in
+  "power on") echo "Changing power on succeeded"; exit 0 ;;
+  "devices") echo "Device $VEE VEEPEAK"; echo "Device $PHONES Mateo's Headphones"; exit 0 ;;
+  "devices Paired"|"paired-devices") [ $paired = 1 ] && echo "Device $VEE VEEPEAK"; exit 0 ;;
+  "scan on")
+    echo "Discovery started"; echo "[${C}CHG${R}] Controller 11:22:33:44:55:66 Discovering: yes"
+    sleep 0.4; echo "[${C}NEW${R}] Device $PHONES ${PHONES//:/-}"
+    sleep 0.4; echo "[${C}NEW${R}] Device $VEE VEEPEAK"
+    sleep 0.3; echo "[${C}CHG${R}] Device $PHONES Name: Mateo's Headphones"
+    exit 0 ;;
+  "")
+    pending=""
+    while IFS= read -r line; do
+      cmd="$(echo "$line" | tr -d '\r' | sed 's/^ *//; s/ *$//')"
+      if [ -n "$pending" ]; then
+        if [ "$cmd" = "1234" ]; then
+          : > "$STATE"; echo "[CHG] Device $pending Paired: yes"; echo "Pairing successful"
+        else
+          echo "Failed to pair: org.bluez.Error.AuthenticationFailed"
+        fi
+        pending=""; continue
+      fi
+      case "$cmd" in
+        pair\ *)
+          mac="${cmd#pair }"
+          echo "Attempting to pair with $mac"
+          if [ "$mac" != "$VEE" ]; then echo "Device $mac not available"; continue; fi
+          if [ -e "$STATE" ]; then echo "Failed to pair: org.bluez.Error.AlreadyExists"; continue; fi
+          sleep 0.3; printf '%s[agent]%s Enter PIN code: ' "$C" "$R"; pending="$mac" ;;
+        trust\ *) echo "Changing ${cmd#trust } trust succeeded" ;;
+        quit) break ;;
+        *) echo "$cmd ok" ;;
+      esac
+    done
+    exit 0 ;;
+esac
+echo "Invalid command"; exit 1

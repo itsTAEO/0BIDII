@@ -1,0 +1,14 @@
+[package]
+name = "zb-httpd"
+version = "0.11.0"
+description = "Tiny thread-per-connection HTTP/1.1 server shared by 0BIDII and its ZimaOS server"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+tls = ["dep:rustls"]
+
+[dependencies]
+rustls = { workspace = true, optional = true }
