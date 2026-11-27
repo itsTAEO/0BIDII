@@ -240,8 +240,17 @@
     return "t" + Date.now().toString(36) + [...a].map((b) => b.toString(36)).join("").slice(0, 10);
   }
 
-  const FAST = ["0C", "0D", "0B", "11", "04"];
-  const SLOW = ["05", "67", "0F", "68", "34", "24", "2F", "42", "10", "5C", "3C", "77", "06", "07", "44", "0E", "78", "3E", "46", "A6", "01", "33"];
+  // Requests, not just PIDs: values that get compared always ride in the same request, so the
+  // log never pairs a lambda with a target (or timing with MAP/RPM) from a different moment.
+  // Fast: every loop. Medium: every ~2 s. Slow: a rotating slice, so each comes round every ~10 s.
+  const LAMBDA = (sup) => (sup.has("34") ? "34" : "24"); // wideband (current type) when the car has it
+  const FAST_A = (sup) => ["0C", "0D", "0B", "0E", LAMBDA(sup), "44"]; // rpm speed map timing lambda target
+  const FAST_B = ["11", "49", "4C", "04", "10", "5E"]; // throttle pedal cmd-throttle load maf fuel-rate
+  const MEDIUM = ["06", "07", "68", "0F", "15"]; // trims together, intake temps, downstream O2
+  const SLOW = ["33", "05", "67", "2F", "42", "46", "5C", "3C", "3E", "77", "78", "A6", "01"];
+  // Pull mode: past ~85 % pedal, read only these for ~10 s for a dense wide-open-throttle record.
+  const PULL = (sup) => ["0C", "0B", "0E", LAMBDA(sup), "44", "68"];
+  const POLL = { mediumMs: 2000, slowMs: 10000, pullEnterPct: 85, pullHoldMs: 10000, sampleMs: 500 };
   const AFR_STOICH = 14.7; // gasoline; lambda is the honest number, AFR is lambda × 14.7
   const MISFIRE_EVERY_MS = 30000;
   const SNAP_KEYS = { fuel: "fuel", voltage: "voltage", coolant: "coolant", odometer: "odometer", oil_temp: "oil_temp", ambient: "ambient" };
@@ -267,57 +276,95 @@
     if (SNAP_KEYS[key]) snapshot[key] = v;
   }
 
+  async function readGroup(group, t0) {
+    const vals = await elm.readMany(group);
+    const t = t0 || Date.now();
+    for (const [pid, v] of Object.entries(vals)) applyReading(pid, v, t);
+    if (vals["0C"] != null) OBD.revsAdd(S.live.revState, t, vals["0C"]);
+    return vals;
+  }
+
+  async function readMisfires() {
+    try {
+      const m = await elm.readMisfires();
+      if (m) {
+        S.live.misfires = m;
+        S.live.misfireOk = true;
+        S.live.misfireReadAt = Date.now();
+      } else if (S.live.misfireOk == null) S.live.misfireOk = false; // car doesn't offer them; stop asking
+    } catch (_) {}
+  }
+
   async function pollLoop() {
     const sup = new Set(elm.supported);
-    const fast = FAST.filter((p) => sup.has(p));
-    const slow = SLOW.filter((p) => sup.has(p));
-    let si = 0;
-    let fails = 0;
+    const has = (p) => sup.has(p);
+    const fastA = FAST_A(sup).filter(has);
+    const fastB = FAST_B.filter(has);
+    const medium = MEDIUM.filter(has);
+    const slow = SLOW.filter(has);
+    const pull = PULL(sup).filter(has);
+    S.live.revState = { revs: 0, lastT: null, lastRpm: null };
+    S.live.pullUntil = 0;
+    let si = 0, fails = 0, lastMedium = 0, lastSlowSlice = 0;
+    // Barometer first, so boost is right from the very first sample.
+    if (has("33")) { try { await readGroup(["33"]); } catch (_) {} }
     while (elm.connected) {
       if (S.hunt.sweeping) { await new Promise((r) => setTimeout(r, 300)); continue; }
-      // Every loop: all the fast PIDs, plus the next slice of slow ones (a full request's worth
-      // when the adapter takes multi-PID requests, one otherwise).
-      const take = Math.min(elm.multi ? OBD.MULTI_MAX : 1, slow.length);
-      const slowBatch = [];
-      for (let k = 0; k < take; k++) slowBatch.push(slow[si++ % slow.length]);
-      for (const group of [fast, slowBatch]) {
+      const now = Date.now();
+      const pulling = now < S.live.pullUntil;
+      const groups = [];
+      if (pulling) groups.push(pull);
+      else {
+        groups.push(fastA, fastB);
+        if (now - lastMedium >= POLL.mediumMs) { groups.push(medium); lastMedium = now; }
+        // One slice of the slow PIDs per loop (a full request when multi-PID works), spread so
+        // the whole list comes round in about slowMs.
+        const take = Math.min(elm.multi ? OBD.MULTI_MAX : 1, slow.length);
+        const slices = Math.max(1, Math.ceil(slow.length / Math.max(1, take)));
+        if (take && now - lastSlowSlice >= POLL.slowMs / slices) {
+          const batch = [];
+          for (let k = 0; k < take; k++) batch.push(slow[si++ % slow.length]);
+          groups.push(batch);
+          lastSlowSlice = now;
+        }
+      }
+      for (const group of groups) {
         if (!group.length) continue;
         if (!elm.connected) return;
         try {
-          const vals = await elm.readMany(group);
+          const vals = await readGroup(group);
           fails = 0;
-          const t = Date.now();
-          for (const [pid, v] of Object.entries(vals)) applyReading(pid, v, t);
+          const pedal = vals["49"] != null ? vals["49"] : vals["11"];
+          if (!pulling && pull.length && pedal != null && pedal >= POLL.pullEnterPct) {
+            S.live.pullUntil = Date.now() + POLL.pullHoldMs; // start the pull now
+            break;
+          }
         } catch (e) {
           if (!elm.connected) return;
           if (++fails > 8) { toast("Lost the adapter", true); await disconnect(); return; }
         }
       }
-      if (S.live.misfireOk !== false && Date.now() - (S.live.misfireAt || 0) > MISFIRE_EVERY_MS) {
+      if (!pulling && S.live.misfireOk !== false && Date.now() - (S.live.misfireAt || 0) > MISFIRE_EVERY_MS) {
         S.live.misfireAt = Date.now();
-        try {
-          const m = await elm.readMisfires();
-          if (m) S.live.misfires = m;
-          else if (S.live.misfireOk == null) S.live.misfireOk = false; // car doesn't offer them; stop asking
-          if (m) S.live.misfireOk = true;
-        } catch (_) {}
+        await readMisfires();
       }
-      try { await huntTick(); } catch (_) {}
+      if (!pulling) { try { await huntTick(); } catch (_) {} }
       const v = S.live.v, at = S.live.at;
       if (v.map != null) { v.boost = (v.map - (v.baro || 101.3)) * OBD.KPA_TO_PSI; at.boost = at.map; }
       if (v.lambda != null) { v.afr = v.lambda * AFR_STOICH; at.afr = at.lambda; }
       if (S.tab === "dash") updateDash();
-      recordSample();
+      recordSample(pulling);
       if (!sup.size) await new Promise((r) => setTimeout(r, 500));
     }
   }
 
-  const REC_KEYS = ["rpm", "speed", "boost", "map", "baro", "throttle", "load", "coolant", "iat", "maf", "fuel", "voltage",
-    "oil_temp", "ambient", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd", "ect", "ect2", "iat1", "iat2", "cat"];
+  const REC_KEYS = ["rpm", "speed", "boost", "map", "baro", "throttle", "pedal", "cmd_throttle", "load", "coolant", "iat", "maf",
+    "fuel_rate", "fuel", "voltage", "oil_temp", "ambient", "stft", "ltft", "timing", "lambda", "afr", "lambda_cmd", "o2s2", "ect",
+    "ect2", "iat1", "iat2", "cat"];
   const GAP_MS = 5000;
-  function recordSample() {
+  function recordSample(pull) {
     const now = Date.now();
-    if (!trip || now - lastSample < 1000) return;
+    if (!trip || now - lastSample < (pull ? 0 : POLL.sampleMs)) return;
     const s = { ts: now };
     // A hole in the log is marked, not hidden: gap = seconds since the previous sample.
     if (lastSample && now - lastSample > GAP_MS) s.gap = Math.round((now - lastSample) / 100) / 10;
@@ -326,9 +373,19 @@
       // Fresh or blank: carrying an old value forward makes the log lie about when it changed.
       if (val != null && isFinite(val) && (S.live.at[k] || 0) > lastSample) s[k] = Math.round(val * 100) / 100;
     }
+    if (pull) s.pull = 1;
+    // Misfire counters only in the sample right after a Mode 06 read (same fresh-or-blank rule).
+    const m = S.live.misfires;
+    if (m && (S.live.misfireReadAt || 0) > lastSample) {
+      const a = OBD.misfireAssess(m, S.live.revState.revs);
+      for (const c of m) if (c.cyl <= 4 && c.current != null) s["mis" + c.cyl] = c.current;
+      s.mis_total = a.total;
+      if (a.rate != null) s.mis_rate = a.rate;
+      s.mis_unit_ok = a.unitsOk ? 1 : 0;
+    }
     lastSample = now;
     trip.samples.push(s);
-    if (trip.samples.length >= 15) flushTrip();
+    if (trip.samples.length >= 30) flushTrip();
   }
 
   function flushTrip(ended) {
@@ -547,11 +604,15 @@
     const m = S.live.misfires;
     if (S.live.misfireOk === false) { el.remove(); return; }
     if (!m) return;
-    const total = m.reduce((a, c) => a + (c.current || 0), 0);
-    $("span", el).textContent = total;
-    el.className = "tile " + (total ? "hot" : "");
-    $(".sub", el).innerHTML = m.map((c) => `<i class="${c.current ? "hot" : ""}">${c.cyl}·${c.current ?? "—"}</i>`).join(" ");
-    el.title = "This drive, per cylinder. Rolling average: " + m.map((c) => `cyl ${c.cyl} ${c.average ?? "—"}`).join(", ");
+    const revs = (S.live.revState && S.live.revState.revs) || 0;
+    const a = OBD.misfireAssess(m, revs);
+    // Count plus the rate; colour only when the rate or one cylinder says so (see misfireAssess).
+    $("span", el).textContent = a.unitsOk ? a.total : "?";
+    el.className = "tile " + ({ warn: "warn", hot: "hot", units: "warn" }[a.level] || "");
+    const rate = a.rate != null && revs >= OBD.MISFIRE_THRESHOLDS.minRevs ? `${a.rate}/1k rev ` : "";
+    $(".sub", el).innerHTML = (a.unitsOk ? rate : "units? ") +
+      m.map((c) => `<i class="${c.cyl === a.outlier ? "hot" : ""}">${c.cyl}·${c.current ?? "—"}</i>`).join(" ");
+    el.title = a.why + ". This drive, per cylinder. Rolling average: " + m.map((c) => `cyl ${c.cyl} ${c.average ?? "—"}`).join(", ");
   }
 
   // ------------------------------------------------------------ LINK

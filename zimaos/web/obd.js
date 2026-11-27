@@ -34,6 +34,8 @@
     "0F": ["iat", 1, (b) => cToF(b[0] - 40), "Intake air"],
     "10": ["maf", 2, (b) => (b[0] * 256 + b[1]) / 100, "MAF"],
     "11": ["throttle", 1, (b) => (b[0] * 100) / 255, "Throttle"],
+    // Downstream O2 (bank 1 sensor 2) voltage: a healthy catalyst keeps it steady
+    "15": ["o2s2", 2, (b) => b[0] / 200, "O2 after the catalyst (V)"],
     // Upstream O2 (bank 1 sensor 1) as lambda. Wideband cars answer 34 (current type), others 24.
     "24": ["lambda", 4, (b) => ((b[0] * 256 + b[1]) * 2) / 65536, "Lambda (O2 S1)"],
     "2F": ["fuel", 1, (b) => (b[0] * 100) / 255, "Fuel level"],
@@ -42,6 +44,10 @@
     "42": ["voltage", 2, (b) => (b[0] * 256 + b[1]) / 1000, "Module voltage"],
     "44": ["lambda_cmd", 2, (b) => ((b[0] * 256 + b[1]) * 2) / 65536, "Commanded lambda"],
     "46": ["ambient", 1, (b) => cToF(b[0] - 40), "Ambient"],
+    // Pedal is what your foot asks for; 11 is the throttle plate, which never closes below ~13 %
+    "49": ["pedal", 1, (b) => (b[0] * 100) / 255, "Accelerator pedal"],
+    "4C": ["cmd_throttle", 1, (b) => (b[0] * 100) / 255, "Commanded throttle"],
+    "5E": ["fuel_rate", 2, (b) => (b[0] * 256 + b[1]) / 20, "Fuel rate (L/h)"],
     "5C": ["oil_temp", 1, (b) => cToF(b[0] - 40), "Oil temp"],
     // Multi-sensor temps. First byte says which sensors exist; keys whose sensor is missing stay null.
     // Hondas answer 67/68 (ECT and the intake sensors) where 05/0F can lag or average.
@@ -211,9 +217,58 @@
       if (!recs) continue;
       const cur = recs.find((r) => r.tid === 0x0c);
       const avg = recs.find((r) => r.tid === 0x0b);
-      out.push({ cyl: n, current: cur ? cur.value : null, average: avg ? avg.value : null });
+      const rec = cur || avg;
+      out.push({ cyl: n, current: cur ? cur.value : null, average: avg ? avg.value : null, unit: rec ? rec.unit : null });
     }
     return out;
+  }
+
+  // How worried to be about misfire counts. A few per drive are normal on a healthy engine, so
+  // this is a rate (misfires per 1,000 engine revs, revs counted from RPM samples) with levels:
+  // "ok" while it's low or the drive is too short to judge, "warn" when it's clearly elevated or
+  // one cylinder is far ahead of the others, "hot" only approaching where OBD misfire monitors
+  // typically set P030x. Not Honda's numbers (not published): a 4-cylinder fires 2,000 times per
+  // 1,000 revs, monitors usually act somewhere around 1-3 % of firings, and 1 % = 20 per 1,000
+  // revs. Same defaults as the laptop app (crates/zerobidii/src/misfire.rs).
+  // "units" = the car sent a unit/scaling ID other than 0x24 (counts), so don't show them as counts.
+  const UASID_COUNTS = 0x24;
+  const MISFIRE_THRESHOLDS = { minRevs: 2000, warnPer1k: 5, hotPer1k: 20, outlierMin: 10, outlierFactor: 4 };
+  function misfireAssess(cyls, revs, th = MISFIRE_THRESHOLDS) {
+    const total = cyls.reduce((a, c) => a + (c.current || 0), 0);
+    const rate = revs > 0 ? Math.round((total * 1000 / revs) * 100) / 100 : null;
+    const bad = cyls.filter((c) => c.unit != null && c.unit !== UASID_COUNTS);
+    if (bad.length) {
+      return { total, rate, level: "units", outlier: null, unitsOk: false,
+        why: "Unexpected unit from the car (" + bad.map((c) => `cyl ${c.cyl} 0x${c.unit.toString(16).toUpperCase().padStart(2, "0")}`).join(", ") + "), not counts" };
+    }
+    let level = "ok", outlier = null, why = total ? `${total} sporadic misfire(s): normal` : "No misfires this drive";
+    for (const c of cyls) {
+      if (c.current == null) continue;
+      const others = cyls.filter((o) => o.cyl !== c.cyl && o.current != null).map((o) => o.current);
+      if (!others.length) continue;
+      const avg = Math.max(1, others.reduce((a, b) => a + b, 0) / others.length);
+      if (c.current >= th.outlierMin && c.current >= th.outlierFactor * avg) {
+        level = "warn"; outlier = c.cyl; why = `Cylinder ${c.cyl} has ${c.current} vs ~${Math.round(avg)} on the others`;
+        break;
+      }
+    }
+    if (rate != null && revs >= th.minRevs) {
+      if (rate >= th.hotPer1k) { level = "hot"; why = `${rate} per 1,000 revs: near where the ECU sets P030x`; }
+      else if (rate >= th.warnPer1k) { level = "warn"; why = `${rate} per 1,000 revs is higher than a healthy engine shows`; }
+    }
+    return { total, rate, level, outlier, unitsOk: true, why };
+  }
+
+  // Engine revolutions from RPM samples (trapezoids; gaps over 5 s aren't bridged).
+  function revsAdd(state, t, rpm) {
+    if (rpm == null || !isFinite(rpm) || rpm < 0) return state;
+    if (state.lastT != null) {
+      const dt = (t - state.lastT) / 1000;
+      if (dt > 0 && dt <= 5) state.revs += ((state.lastRpm + rpm) / 2 / 60) * dt;
+    }
+    state.lastT = t;
+    state.lastRpm = rpm;
+    return state;
   }
 
   // Honda manufacturer data: bytes after "62 <hi> <lo>" in a UDS 0x22 reply, or null.
@@ -346,7 +401,7 @@
       this.connected = true;
       say("Waking the adapter…");
       await this.cmd("ATZ", 4000).catch(() => "");
-      for (const c of ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0"]) await this.cmd(c, 2000).catch(() => "");
+      for (const c of ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT2", "ATSP0"]) await this.cmd(c, 2000).catch(() => "");
       say("Talking to the car…");
       let r = await this.cmd("0100", 10000);
       if (isError(r)) r = await this.cmd("0100", 10000);
@@ -516,5 +571,5 @@
     }
   }
 
-  return { SERVICES, describeBleError, mode06Records, misfiresFrom, didBytes, PIDS, lines, isError, messages, pidBytes, decodePid, decodeMulti, MULTI_MAX, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
+  return { SERVICES, describeBleError, mode06Records, misfiresFrom, misfireAssess, revsAdd, MISFIRE_THRESHOLDS, UASID_COUNTS, didBytes, PIDS, lines, isError, messages, pidBytes, decodePid, decodeMulti, MULTI_MAX, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
 });

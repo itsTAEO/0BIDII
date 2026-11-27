@@ -336,6 +336,27 @@ fn csv_blanks_and_gap_marker() {
 }
 
 #[test]
+fn csv_keeps_misfire_and_pull_columns() {
+    let s = start("");
+    let u = &s.url;
+    let t0: i64 = 1_760_000_000_000;
+    let samples = json!([{"ts": t0, "rpm": 820, "pedal": 0, "lambda": 1.0, "lambda_cmd": 1.0},
+                          {"ts": t0 + 500, "mis1": 0, "mis2": 2, "mis3": 0, "mis4": 1, "mis_total": 3, "mis_rate": 0.05, "mis_unit_ok": 1},
+                          {"ts": t0 + 1000, "rpm": 5200, "map": 190, "pull": 1}]);
+    send(&format!("{u}/api/telemetry"), "POST", json!({"trip": "mis12345", "samples": samples}));
+    let tid = get(&format!("{u}/api/trips"))[0]["id"].clone();
+    let csv = req(&format!("{u}/api/trips/{tid}/csv"), "GET", None, None, &[]).text();
+    let rows: Vec<Vec<&str>> = csv.lines().map(|l| l.split(',').collect()).collect();
+    let col = |name: &str| rows[0].iter().position(|h| *h == name).unwrap_or_else(|| panic!("{name} in {:?}", rows[0]));
+    assert_eq!(rows[2][col("misfire_cyl2")], "2");
+    assert_eq!(rows[2][col("misfire_total")], "3");
+    assert_eq!(rows[2][col("misfire_units_ok")], "1");
+    assert_eq!(rows[1][col("misfire_total")], ""); // only in the sample after a Mode 06 read
+    assert_eq!(rows[3][col("pull")], "1");
+    assert_eq!(rows[1][col("pedal_pct")], "0");
+}
+
+#[test]
 fn opens_a_database_made_by_the_python_version() {
     // Same schema, same files: an existing /data folder keeps working.
     let dir = tempfile::tempdir().unwrap();
