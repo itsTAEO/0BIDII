@@ -9,7 +9,7 @@ OBD-II app for the 2023 Civic Si + Veepeak OBDCheck BLE. Read-only unless you as
 - **Service**: clear trouble codes, reset modules and send expert requests, behind safety checks (see below)
 - **Pairing mode** built in: on Linux it scans, pairs the Veepeak (sends the PIN for you) and connects straight over Bluetooth. On Mac/Windows it walks you through system pairing, then lets you pick the port. It remembers the adapter and reconnects next time
 - **Terminal dash** with the same cluster layout (`0bidii dash`)
-- **Drive logging** to CSV, plus an automatic summary that flags anything off
+- **Drive logging** to CSV: tiered multi-PID polling (fast values several times a second), a dense record of every wide-open-throttle pull, misfire counters, readiness and the ECU calibration at trip start and end, plus a compact trip summary that flags anything off. How it works: [docs/data-collection.md](docs/data-collection.md)
 - **0BIDII Link**: fuel, range, mileage, oil life, warning lights and battery on your iPhone, HondaLink style (see below)
 - **Claude Desktop connector**, so you can ask Claude *"how are my fuel trims?"* or *"log this drive"* and it reads the car directly
 
@@ -146,7 +146,7 @@ Things to ask Claude:
 | `0bidii vin <VIN>` | Decodes a VIN: make, model year, country, check digit |
 | `0bidii logos --create` | Makes `~/0BIDII/logos` and lists the file names it looks for |
 | `0bidii dash` | Civic-style cluster + readings. `--log` records at the same time, `--classic` gives the plain table. Needs a terminal 86+ columns wide (falls back to the table otherwise) |
-| `0bidii log` | Hands-free recording until Ctrl+C (or `--seconds 900`), then a summary |
+| `0bidii log` | Hands-free recording until Ctrl+C (or `--seconds 900`), then a summary; the trip summary lands in `~/0BIDII/trips` |
 | `0bidii summary [file]` | Re-summarize a log (latest by default) |
 | `0bidii codes` | Stored / pending / permanent codes. **Never clears** |
 | `0bidii discover` | Tests the forum Honda PIDs and scans mode 22 IDs (`--start 2600 --end 26FF`) |
