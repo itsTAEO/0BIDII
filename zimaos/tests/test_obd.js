@@ -98,7 +98,7 @@ test("mode 06 misfire counters per cylinder", () => {
   assert.equal(recs.length, 2);
   assert.deepEqual([recs[0].tid, recs[0].value, recs[1].tid, recs[1].value], [0x0b, 1, 0x0c, 3]);
   const m = OBD.misfiresFrom({ A2: recs, A3: OBD.mode06Records("46A30B2400000000FFFFA30C2400000000FFFF", "A3") });
-  assert.deepEqual(m, [{ cyl: 1, current: 3, average: 1 }, { cyl: 2, current: 0, average: 0 }]);
+  assert.deepEqual(m, [{ cyl: 1, current: 3, average: 1, unit: 0x24 }, { cyl: 2, current: 0, average: 0, unit: 0x24 }]);
   const sup = OBD.supportedFrom("46A0 7F 80 00 01", "A0", "46");
   assert.ok(["A2", "A3", "A4", "A5"].every((x) => sup.includes(x)));
 });
@@ -180,4 +180,63 @@ test("readMany puts long variable-format PIDs last in a multi request", async ()
   elm.cmd = async (t) => { sent.push(t); return ""; };
   await elm.readMany(["67", "0C", "68", "0D"]);
   assert.deepEqual(sent, ["010C0D6768"]);
+});
+
+test("mode 06 keeps the unit/scaling ID", () => {
+  const recs = OBD.mode06Records("46A20B2400010000FFFFA20C2400030000FFFF", "A2");
+  const m = OBD.misfiresFrom({ A2: recs });
+  assert.deepEqual(m, [{ cyl: 1, current: 3, average: 1, unit: 0x24 }]);
+});
+
+const cyls = (counts, unit = 0x24) => counts.map((n, i) => ({ cyl: i + 1, current: n, average: 0, unit }));
+
+test("misfire rate per 1,000 revs and levels", () => {
+  // healthy 37-minute drive: a few sporadic misfires over ~66k revs stay neutral
+  let a = OBD.misfireAssess(cyls([0, 2, 0, 1]), 66600);
+  assert.equal(a.level, "ok");
+  assert.equal(a.total, 3);
+  assert.ok(a.rate < 0.1);
+  // too early in the drive to judge
+  assert.equal(OBD.misfireAssess(cyls([2, 2, 1, 0]), 500).level, "ok");
+  assert.equal(OBD.misfireAssess(cyls([20, 20, 20, 20]), 10000).level, "warn"); // 8 / 1k
+  assert.equal(OBD.misfireAssess(cyls([60, 50, 55, 60]), 10000).level, "hot"); // 22.5 / 1k
+  assert.equal(OBD.misfireAssess(cyls([1, 1]), 0).rate, null);
+});
+
+test("one bad cylinder is amber even when the overall rate is low", () => {
+  const a = OBD.misfireAssess(cyls([1, 14, 0, 1]), 100000);
+  assert.equal(a.level, "warn");
+  assert.equal(a.outlier, 2);
+  assert.equal(OBD.misfireAssess(cyls([0, 6, 0, 0]), 100000).level, "ok"); // under the floor
+  assert.equal(OBD.misfireAssess(cyls([12, 14, 11, 13]), 100000).outlier, null);
+});
+
+test("unexpected misfire units are flagged, not shown as counts", () => {
+  const c = cyls([0, 1, 0, 0]);
+  c[2].unit = 0x01;
+  const a = OBD.misfireAssess(c, 50000);
+  assert.equal(a.level, "units");
+  assert.equal(a.unitsOk, false);
+  assert.match(a.why, /0x01/);
+});
+
+test("revolutions counted from RPM samples", () => {
+  const st = { revs: 0, lastT: null, lastRpm: null };
+  OBD.revsAdd(st, 0, 600);
+  OBD.revsAdd(st, 60000, 600); // gap > 5 s: not bridged
+  OBD.revsAdd(st, 61000, 1200);
+  OBD.revsAdd(st, 62000, 1200);
+  assert.ok(Math.abs(st.revs - 35) < 1e-9, String(st.revs));
+});
+
+test("fast multi-PID request carries lambda with its target and timing with MAP/RPM", () => {
+  // 41 0C 0BB8 0D 3C 0B 64 0E 9C 24 8000 8000 44 8000
+  const raw = "012\r0:410C0BB80D3C0B\r1:640E9C24800080\r2:00448000000000\r";
+  const got = OBD.decodeMulti(raw, ["0C", "0D", "0B", "0E", "24", "44"]);
+  assert.equal(got["0C"], 750);
+  assert.equal(got["0B"], 100);
+  assert.equal(got["0E"], 14);
+  assert.equal(got["24"], 1);
+  assert.equal(got["44"], 1);
+  assert.equal(Math.round(OBD.decodeMulti("41491A4C2D", ["49", "4C"])["49"]), 10);
 });

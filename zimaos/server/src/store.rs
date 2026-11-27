@@ -154,6 +154,18 @@ pub const SAMPLE_KEYS: &[&str] = &[
     "iat1",
     "iat2",
     "cat",
+    "pedal",
+    "cmd_throttle",
+    "fuel_rate",
+    "o2s2",
+    "pull",
+    "mis1",
+    "mis2",
+    "mis3",
+    "mis4",
+    "mis_total",
+    "mis_rate",
+    "mis_unit_ok",
 ];
 
 pub const HUNT_MAX_SAMPLES_BYTES: u64 = 40 * 1024 * 1024;

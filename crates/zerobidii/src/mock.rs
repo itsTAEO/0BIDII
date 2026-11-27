@@ -21,10 +21,15 @@ pub const DEMO_VIN: &str = "2HGFE1E54PH000001"; // synthetic 2023 Honda (Canada)
 
 /// 0xA6 (odometer) left out on purpose: like many Hondas, the demo car doesn't answer it.
 /// Like the forum's 2017 Civic dump: 05/0F/10 not supported, 68 marked unsupported but answers anyway.
+/// No 5C (oil temp): the 1.5T has no oil temperature sensor, so the demo doesn't either.
 const SUPPORTED: &[u8] = &[
-    0x01, 0x03, 0x04, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x1C, 0x1F, 0x20, 0x21, 0x23, 0x24, 0x2F, 0x31, 0x33, 0x3C, 0x40, 0x42,
-    0x43, 0x44, 0x47, 0x49, 0x4A, 0x51, 0x60, 0x67,
+    0x01, 0x03, 0x04, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x15, 0x1C, 0x1F, 0x20, 0x21, 0x23, 0x24, 0x2F, 0x31, 0x33, 0x3C, 0x40,
+    0x41, 0x42, 0x43, 0x44, 0x46, 0x47, 0x49, 0x4A, 0x4C, 0x51, 0x5E, 0x60, 0x67,
 ];
+
+/// Demo ECU software version (mode 09 04) and its checksum (mode 09 06). Synthetic.
+pub const DEMO_CALID: &str = "37805-6CT-A110";
+pub const DEMO_CVN: [u8; 4] = [0x1A, 0x2B, 0x3C, 0x4D];
 
 pub struct MockCar {
     pub t0: Instant,
@@ -39,6 +44,11 @@ pub struct MockCar {
     pub dsc_km_base: f64,
     /// Tests: pretend the battery reads this.
     pub volts_override: Option<f64>,
+    /// Mode 06 misfire counts, cylinders 1-4: this drive (TID 0C) and 10-drive average (TID 0B).
+    pub misfires: [u16; 4],
+    pub misfire_avg: [u16; 4],
+    /// Mode 06 unit/scaling ID the demo reports for misfire counts (0x24 = counts).
+    pub misfire_uasid: u8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -73,6 +83,9 @@ impl Default for MockCar {
             oil_pct: 73,
             dsc_km_base: 4210.0,
             volts_override: None,
+            misfires: [0, 2, 0, 1],
+            misfire_avg: [1, 1, 0, 1],
+            misfire_uasid: 0x24,
         }
     }
 }
@@ -107,10 +120,13 @@ impl MockCar {
         } else if t < 42.0 {
             let k = (t - 35.0) / 7.0; // boost pull
             (2500.0 + 4000.0 * k, 45.0 + 35.0 * k, 95.0, 100.0 + 95.0 * (k * 2.0).min(1.0))
+        } else if t < 46.0 {
+            (3000.0 - 200.0 * (t - 42.0), 75.0 - 3.0 * (t - 42.0), 0.0, 25.0) // coasting off the pull: fuel cut
         } else {
             (2200.0, 60.0, 16.0, 58.0) // back to cruise
         };
         let boosting = map_kpa > 101.0;
+        let fuel_cut = !self.engine_off && thr == 0.0 && rpm > 1500.0;
         let ambient_c = 12.0;
         CarState {
             rpm,
@@ -126,8 +142,20 @@ impl MockCar {
             iat1: ambient_c + 3.0,
             iat2: if boosting { ambient_c + 6.0 + (map_kpa - 100.0) * 0.12 } else { ambient_c + 6.0 },
             rail_kpa: if boosting { 18000.0 } else { 5000.0 },
-            lambda_cmd: if boosting { 0.82 } else { 1.0 },
-            o2: if boosting { 0.83 } else { 1.0 + 0.01 * (t * 3.0).sin() },
+            lambda_cmd: if fuel_cut {
+                1.999
+            } else if boosting {
+                0.82
+            } else {
+                1.0
+            },
+            o2: if fuel_cut {
+                1.999
+            } else if boosting {
+                0.83
+            } else {
+                1.0 + 0.01 * (t * 3.0).sin()
+            },
             cat: 450.0 + 100.0 * warm,
             volts: self.volts_override.unwrap_or(if self.engine_off { 12.6 } else { 14.2 }),
             knock: if boosting { 0.5 } else { 0.3 },
@@ -138,7 +166,7 @@ impl MockCar {
         let s = self.state();
         let u16b = |v: f64| (v.clamp(0.0, 65535.0) as u16).to_be_bytes().to_vec();
         let u8b = |v: f64| vec![round_int(v).clamp(0, 255) as u8];
-        if matches!(pid, 0x00 | 0x20 | 0x40 | 0x60) {
+        if matches!(pid, 0x00 | 0x20 | 0x40 | 0x60 | 0x80) {
             let mut bits: u32 = 0;
             for i in 0..32u32 {
                 let n = pid as u32 + i + 1;
@@ -165,6 +193,12 @@ impl MockCar {
                 v
             }
             0x01 => vec![if self.mil { 0x81 } else { 0x00 }, 0x07, 0xE5, 0x00],
+            // This drive cycle: misfire/fuel/components on; catalyst, evap, O2, heater enabled, catalyst + O2 not done yet
+            0x41 => vec![0x00, 0x07, 0x65, 0x21],
+            0x15 => vec![u8b(if s.o2 > 1.5 { 0.05 } else { 0.68 } * 200.0)[0], 0xFF],
+            0x46 => u8b(12.0 + 40.0),
+            0x4C => u8b(s.throttle.max(if self.engine_off { 0.0 } else { 3.0 }) * 255.0 / 100.0),
+            0x5E => u16b(if self.engine_off || s.o2 > 1.5 { 0.0 } else { (0.6 + s.map / 30.0) * 20.0 }),
             0x2F => u8b(self.fuel_pct() * 255.0 / 100.0),
             0x31 => u16b(self.dsc_km() as f64),
             0x33 => u8b(s.baro),
@@ -189,6 +223,27 @@ impl MockCar {
             }
             _ => return None,
         })
+    }
+}
+
+impl MockCar {
+    /// Mode 06 reply (CAN format): 46 then 9-byte records [MID TID UASID value min max].
+    /// MID A0 = which misfire MIDs exist; A2-A5 = cylinders 1-4.
+    pub fn mode06(&self, mid: u8) -> Option<Vec<u8>> {
+        match mid {
+            0xA0 => Some(vec![0x46, 0xA0, 0xF8, 0x00, 0x00, 0x00]), // A1-A5
+            0xA2..=0xA5 => {
+                let i = (mid - 0xA2) as usize;
+                let mut v = vec![0x46];
+                for (tid, val) in [(0x0B, self.misfire_avg[i]), (0x0C, self.misfires[i])] {
+                    v.extend_from_slice(&[mid, tid, self.misfire_uasid]);
+                    v.extend_from_slice(&val.to_be_bytes());
+                    v.extend_from_slice(&[0, 0, 0xFF, 0xFF]);
+                }
+                Some(v)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -308,6 +363,19 @@ impl MockTransport {
                 let mut v = vec![0x42];
                 v.extend_from_slice(&args[..args.len().min(2)]);
                 v.extend_from_slice(if car.with_codes { &[0x03, 0x01] } else { &[0x00, 0x00] });
+                v
+            }
+            0x06 => return car.mode06(args.first().copied()?),
+            0x09 if args == [0x04] => {
+                let mut v = vec![0x49, 0x04, 0x01];
+                let mut cal = DEMO_CALID.as_bytes().to_vec();
+                cal.resize(16, 0);
+                v.extend(cal);
+                v
+            }
+            0x09 if args == [0x06] => {
+                let mut v = vec![0x49, 0x06, 0x01];
+                v.extend_from_slice(&DEMO_CVN);
                 v
             }
             0x09 if args == [0x02] => {

@@ -29,9 +29,17 @@ terminal, behind safety checks (car stopped, engine off, ignition on, battery 12
 and a typed confirmation. If clearing makes sense, say so and point them there, and
 mention that clearing resets readiness monitors (an emissions inspection will fail
 until they finish). Typical flow: connect -> snapshot / read_values -> start_logging for a
-drive -> stop_logging -> summarize_log. Readings marked confirmed_on_11th_gen=false
-came from forum posts about other Hondas; treat their values with suspicion until a
-discovery run shows they track reality. The 1.5T has no oil temperature sensor.
+drive -> stop_logging -> trip_summary. Prefer trip_summary (compact: min/avg/max per
+value, events like fuel cut / cold start / wide-open throttle, pulls, fuel-trim trend,
+misfire rate, readiness, pending codes, ECU calibration) over the raw CSV, and
+trip_history to compare drives over weeks (trim drift, misfire rate, calibration changes).
+summarize_log still reads a raw CSV when you need it. Misfire counts are judged as a rate
+per 1,000 engine revs: a few sporadic misfires on a healthy engine are normal and come back
+as level 'neutral'; only 'amber'/'red' deserve attention, and 'units' means the car reported
+an unexpected unit, so don't read the numbers as counts. Readings marked
+confirmed_on_11th_gen=false came from forum posts about other Hondas; treat their values
+with suspicion until a discovery run shows they track reality. The 1.5T has no oil
+temperature sensor.
 Never encourage the user to look at the screen while driving; logging runs
 hands-free and can be reviewed after parking.
 ";
@@ -67,13 +75,31 @@ pub fn tools() -> Vec<Value> {
         ),
         tool("read_trouble_codes", "Stored, pending and permanent trouble codes. Read-only: does not clear anything.", json!({}), &[]),
         tool(
+            "read_diagnostics",
+            "Stored/pending/permanent codes, readiness monitors (since clear and this drive cycle),\nMode 06 misfire counters with a rate-based assessment, and the ECU calibration ID/CVN.\nRead-only.",
+            json!({}),
+            &[],
+        ),
+        tool(
             "start_logging",
-            "Start recording values to a CSV in the background (~/0BIDII/logs). Keeps going\nuntil stop_logging. Leave keys empty for the default set.",
+            "Start recording a drive to a CSV in the background (~/0BIDII/logs). Keeps going\nuntil stop_logging, which also writes a trip summary. Leave keys empty for the tiered\ndefault log (fast/medium/slow groups, pull mode at wide-open throttle, misfire counters);\ninterval_s only applies when keys are given.",
             json!({"interval_s": {"type": "number", "default": 0.5}, "keys": {"type": ["array", "null"], "items": {"type": "string"}, "default": null}, "label": {"type": "string", "default": "drive"}}),
             &[],
         ),
         tool("logging_status", "Is a log running, how many rows, which file.", json!({}), &[]),
         tool("stop_logging", "Stop the background log and return where it was saved.", json!({}), &[]),
+        tool(
+            "trip_summary",
+            "Compact summary of a logged drive (latest when path is empty): min/avg/max per value,\nevents, pulls, fuel-trim trend, misfire assessment, readiness and pending codes at trip\nstart and end, ECU calibration. Use this instead of the raw log.",
+            json!({"path": {"type": ["string", "null"], "default": null}}),
+            &[],
+        ),
+        tool(
+            "trip_history",
+            "One line per logged drive (oldest first, up to limit) plus trends across them:\nlong/short-term trim drift, misfire rate change, whether the ECU calibration changed.",
+            json!({"limit": {"type": "integer", "default": 20}}),
+            &[],
+        ),
         tool(
             "summarize_log",
             "Min/avg/max for every column of a drive log plus plain-English flags.\nLeave path empty for the most recent log.",
@@ -141,6 +167,11 @@ pub fn call_tool(session: &Arc<Session>, name: &str, args: &Value) -> Value {
                 json!({"samples": rows, "unknown_keys": unknown})
             }
             "read_trouble_codes" => session.trouble_codes()?,
+            "read_diagnostics" => {
+                let mut d = session.diagnostics()?;
+                d["misfires"] = session.misfires(None)?;
+                d
+            }
             "start_logging" => {
                 let keys = args
                     .get("keys")
@@ -151,6 +182,13 @@ pub fn call_tool(session: &Arc<Session>, name: &str, args: &Value) -> Value {
             }
             "logging_status" => session.logging_status().unwrap_or(json!({"logging": false})),
             "stop_logging" => session.stop_logging().unwrap_or(json!({"logging": false, "note": "No log was running."})),
+            "trip_summary" => {
+                crate::trip::load(&crate::trip::trips_dir(&session.paths.root), arg_str(args, "path").map(PathBuf::from).as_deref())?
+            }
+            "trip_history" => {
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
+                crate::trip::history(&crate::trip::trips_dir(&session.paths.root), limit)
+            }
             "summarize_log" => summarize_log(arg_str(args, "path").map(PathBuf::from).as_deref(), &session.paths.logs())?,
             "discover" => {
                 let start = parse_hex16(&arg_str(args, "did_start").unwrap_or_else(|| "2600".into()))?;

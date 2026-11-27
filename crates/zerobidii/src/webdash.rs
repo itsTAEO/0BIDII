@@ -374,7 +374,9 @@ impl Poller {
             let live = session.connected() && self.conn.state() == "live";
             let (mut values, mut error) = (json!({}), Value::Null);
             if live {
-                match session.read(Some(&keys)) {
+                // While a drive log runs, the logger owns the adapter; show its latest values.
+                let read = if session.logging_active() { Ok(session.live_values(&keys, 3.0)) } else { session.read(Some(&keys)) };
+                match read {
                     Ok(v) => {
                         failures = 0;
                         if let Some(m) = &self.link_monitor {
@@ -734,7 +736,7 @@ fn route(dash: &Arc<Dash>, path: &str, body: &Value) -> Result<Option<Value>> {
                 return Err(Error::value("Connect to the car before starting a log."));
             }
             match body.get("action").and_then(Value::as_str) {
-                Some("start") => s.start_logging(0.5, Some(stream_keys()), "dash")?,
+                Some("start") => s.start_logging(0.0, None, "dash")?,
                 Some("stop") => s.stop_logging().unwrap_or(json!({"logging": false})),
                 _ => return Err(Error::value("action must be start or stop")),
             }

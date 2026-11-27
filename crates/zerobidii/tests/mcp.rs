@@ -42,6 +42,19 @@ fn tools_answer_over_json_rpc() {
     assert_eq!(vals["unknown_keys"], json!(["nope"]));
     assert_eq!(call(7, "read_trouble_codes", json!({}))["stored"], json!([]));
     assert!(call(8, "list_readings", json!({}))["available_on_this_car"].is_array());
+    let diag = call(20, "read_diagnostics", json!({}));
+    assert_eq!(diag["calibration"]["calibration_ids"], json!(["37805-6CT-A110"]));
+    assert_eq!(diag["misfires"]["supported"], true);
+    assert_eq!(diag["readiness"]["since_clear"]["mil"], false);
+    assert_eq!(call(21, "trip_summary", json!({}))["error"], "FileNotFoundError");
+    call(22, "start_logging", json!({"label": "mcp"}));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let stopped = call(23, "stop_logging", json!({}));
+    assert!(stopped["summary_file"].is_string());
+    let trip = call(24, "trip_summary", json!({}));
+    assert_eq!(trip["kind"], "0bidii_trip_summary");
+    assert_eq!(trip["label"], "mcp");
+    assert_eq!(call(25, "trip_history", json!({"limit": 5}))["trips"].as_array().unwrap().len(), 1);
     let unknown =
         handle_message(&s, &json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "clear_codes"}})).unwrap();
     assert!(unknown["error"].is_object());

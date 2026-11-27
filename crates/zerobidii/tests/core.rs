@@ -122,23 +122,214 @@ fn trouble_codes_reported() {
 
 // ---------------------------------------------------------------- logging / discovery
 
+fn read_csv(file: &str) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut rdr = csv::ReaderBuilder::new().from_path(file).unwrap();
+    let header: Vec<String> = rdr.headers().unwrap().iter().map(str::to_string).collect();
+    let rows = rdr.records().map(|r| r.unwrap().iter().map(str::to_string).collect()).collect();
+    (header, rows)
+}
+
+fn cell<'a>(header: &[String], row: &'a [String], col: &str) -> &'a str {
+    let i = header.iter().position(|h| h == col).unwrap_or_else(|| panic!("no column {col}"));
+    &row[i]
+}
+
+fn log_for(c: &Car, ms: u64, label: &str) -> (Value, Vec<String>, Vec<Vec<String>>) {
+    c.s.start_logging(0.0, None, label).unwrap();
+    std::thread::sleep(Duration::from_millis(ms));
+    let st = c.s.stop_logging().unwrap();
+    let (h, rows) = read_csv(st["file"].as_str().unwrap());
+    (st, h, rows)
+}
+
 #[test]
 fn logging_writes_csv_and_summary() {
     let c = make();
-    c.s.start_logging(0.1, None, "unit test").unwrap();
-    std::thread::sleep(Duration::from_millis(800));
-    let st = c.s.stop_logging().unwrap();
-    assert!(st["rows"].as_u64().unwrap() >= 3 && st["logging"] == false);
+    let (st, header, rows) = log_for(&c, 1200, "unit test");
+    assert!(st["rows"].as_u64().unwrap() >= 10 && st["logging"] == false);
+    assert_eq!(st["mode"], "tiered");
     let file = st["file"].as_str().unwrap();
     assert!(file.ends_with("_unit_test.csv"));
-    let text = std::fs::read_to_string(file).unwrap();
-    let rows: Vec<&str> = text.lines().collect();
-    assert!(rows[0].starts_with("timestamp,elapsed_s,rpm (rpm)"));
+    assert!(header.join(",").starts_with("timestamp,elapsed_s,tier,pull,rpm (rpm)"), "{header:?}");
+    assert!(header.iter().any(|h| h == "misfire_cyl4") && header.iter().any(|h| h == "events"));
     let summ = summarize_log(Some(std::path::Path::new(file)), &c.s.paths.logs()).unwrap();
-    assert_eq!(summ["rows"].as_u64().unwrap() as usize, rows.len() - 1);
+    assert_eq!(summ["rows"].as_u64().unwrap() as usize, rows.len());
     assert!(summ["stats"].get("rpm (rpm)").is_some());
     // the latest log is found on its own too
     assert_eq!(summarize_log(None, &c.s.paths.logs()).unwrap()["file"], file);
+}
+
+#[test]
+fn tiered_log_rows_hold_one_request_each() {
+    let c = make();
+    let (_, h, rows) = log_for(&c, 1500, "tiers");
+    let tiers: Vec<&str> = rows.iter().map(|r| cell(&h, r, "tier")).collect();
+    // barometer before anything else, so boost is right from the first data row
+    assert_eq!(tiers[0], "startup");
+    assert_eq!(cell(&h, &rows[0], "baro_kpa (kPa)"), "101.0");
+    let first_fast = rows.iter().find(|r| cell(&h, r, "tier") == "fast" && !cell(&h, r, "map_kpa (kPa)").is_empty()).unwrap();
+    assert!(!cell(&h, first_fast, "boost_psi (psi)").is_empty());
+    for t in ["fast", "medium", "slow", "misfire"] {
+        assert!(tiers.contains(&t), "no {t} rows: {tiers:?}");
+    }
+    let n = |t: &str| tiers.iter().filter(|x| **x == t).count();
+    assert!(n("fast") > 4 * n("medium"), "fast {} medium {}", n("fast"), n("medium"));
+    for r in &rows {
+        let has = |col: &str| !cell(&h, r, col).is_empty();
+        // compared values always come from the same request
+        assert_eq!(has("o2_lambda (lambda)"), has("lambda_cmd (lambda)"));
+        assert_eq!(has("timing_deg (deg)"), has("map_kpa (kPa)"));
+        assert_eq!(has("timing_deg (deg)"), has("rpm (rpm)"));
+        assert_eq!(has("stft_pct (%)"), has("ltft_pct (%)"));
+        if has("lambda_err (lambda)") {
+            let e: f64 = cell(&h, r, "lambda_err (lambda)").parse().unwrap();
+            let o: f64 = cell(&h, r, "o2_lambda (lambda)").parse().unwrap();
+            let l: f64 = cell(&h, r, "lambda_cmd (lambda)").parse().unwrap();
+            assert!((e - (o - l)).abs() < 0.002);
+        }
+        // a row never mixes tiers: slow values only in slow/startup rows
+        if has("module_v (V)") {
+            assert_eq!(cell(&h, r, "tier"), "slow");
+        }
+    }
+    let mis = rows.iter().find(|r| cell(&h, r, "tier") == "misfire").unwrap();
+    assert_eq!(cell(&h, mis, "misfire_cyl2"), "2");
+    assert_eq!(cell(&h, mis, "misfire_total"), "3");
+    assert_eq!(cell(&h, mis, "misfire_units"), "counts");
+    assert!(cell(&h, mis, "rpm (rpm)").is_empty());
+    // gear at idle is blank, total trim is the sum
+    let med = rows.iter().find(|r| cell(&h, r, "tier") == "medium").unwrap();
+    let tt: f64 = cell(&h, med, "total_trim_pct (%)").parse().unwrap();
+    let st_: f64 = cell(&h, med, "stft_pct (%)").parse().unwrap();
+    let lt: f64 = cell(&h, med, "ltft_pct (%)").parse().unwrap();
+    assert!((tt - (st_ + lt)).abs() < 0.11);
+}
+
+#[test]
+fn trip_summary_has_diagnostics_and_is_saved() {
+    let c = make();
+    let (st, ..) = log_for(&c, 900, "trip");
+    let sf = st["summary_file"].as_str().expect("summary written");
+    let summ: Value = serde_json::from_str(&std::fs::read_to_string(sf).unwrap()).unwrap();
+    assert_eq!(summ["kind"], "0bidii_trip_summary");
+    assert_eq!(summ["calibration_ids"], json!(["37805-6CT-A110"]));
+    assert_eq!(summ["diagnostics"]["start"]["calibration"]["cvns"], json!(["1A2B3C4D"]));
+    assert_eq!(summ["diagnostics"]["end"]["readiness"]["this_cycle"]["incomplete"], json!(["catalyst", "o2_sensor"]));
+    assert_eq!(summ["diagnostics"]["start"]["codes"]["pending"], json!([]));
+    assert_eq!(summ["misfires"]["assessment"]["level"], "neutral");
+    assert_eq!(summ["cold_start"], true); // demo engine starts at 68 F
+    assert!(summ["values"]["rpm"]["max"].as_f64().unwrap() > 0.0);
+    assert_eq!(summ["baro_kpa"], 101.0);
+    let hist = zerobidii::trip::history(&zerobidii::trip::trips_dir(&c.s.paths.root), 5);
+    assert_eq!(hist["trips"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn wide_open_throttle_switches_to_pull_mode() {
+    let c = make();
+    c.car.lock().unwrap().jump_to(36); // boost pull: 95 % throttle
+    let (st, h, rows) = log_for(&c, 1200, "pull");
+    let pulls: Vec<&Vec<String>> = rows.iter().filter(|r| cell(&h, r, "tier") == "pull").collect();
+    assert!(pulls.len() >= 5, "{} pull rows", pulls.len());
+    for r in &pulls {
+        assert_eq!(cell(&h, r, "pull"), "1");
+        assert!(!cell(&h, r, "iat2_f (F)").is_empty() && !cell(&h, r, "timing_deg (deg)").is_empty());
+        assert!(cell(&h, r, "speed_mph (mph)").is_empty()); // only the pull group
+    }
+    // after the pull starts, no normal fast rows until it's over (10 s hold)
+    let first = rows.iter().position(|r| cell(&h, r, "tier") == "pull").unwrap();
+    assert!(rows[first..].iter().all(|r| matches!(cell(&h, r, "tier"), "pull" | "misfire")));
+    assert_eq!(st["pulls"], 1);
+    let summ: Value = serde_json::from_str(&std::fs::read_to_string(st["summary_file"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(summ["pulls"].as_array().unwrap().len(), 1);
+    assert!(summ["pulls"][0]["peak_boost_psi"].as_f64().unwrap() > 5.0);
+    assert!(summ["events"]["wot"]["count"].as_u64().unwrap() >= 1);
+}
+
+#[test]
+fn coasting_off_the_pull_is_flagged_as_fuel_cut() {
+    let c = make();
+    c.car.lock().unwrap().jump_to(42); // throttle shut, 3000 rpm
+    let (st, h, rows) = log_for(&c, 700, "coast");
+    assert!(rows.iter().any(|r| cell(&h, r, "events").contains("fuel_cut")));
+    // the bogus "target 2.0 vs actual 0.8" pairing can't happen: both come from one request
+    for r in rows.iter().filter(|r| cell(&h, r, "events").contains("fuel_cut")) {
+        let o: f64 = cell(&h, r, "o2_lambda (lambda)").parse().unwrap();
+        assert!(o > 1.5);
+    }
+    let summ: Value = serde_json::from_str(&std::fs::read_to_string(st["summary_file"].as_str().unwrap()).unwrap()).unwrap();
+    assert!(summ["events"]["fuel_cut"]["count"].as_u64().unwrap() >= 1);
+}
+
+#[test]
+fn tiered_logging_falls_back_without_multi_pid_and_stays_read_only() {
+    let c = make_with(11, false);
+    let (st, h, rows) = log_for(&c, 900, "single");
+    assert!(st["rows"].as_u64().unwrap() > 3);
+    assert!(rows.iter().any(|r| !cell(&h, r, "rpm (rpm)").is_empty()));
+    let cmds = sent(&c);
+    for bad in ["04", "14", "11", "2E", "2F", "31", "10", "27", "22"] {
+        assert!(!cmds.iter().any(|x| x.starts_with(bad)), "{bad} was sent");
+    }
+}
+
+#[test]
+fn adapter_init_and_multi_pid_requests() {
+    let c = make();
+    let cmds = sent(&c);
+    assert!(cmds.contains(&"ATAT2".to_string()) && cmds.contains(&"ATE0".to_string()) && cmds.contains(&"ATS0".to_string()));
+    c.s.read_keys(&["rpm", "speed_mph", "map_kpa", "timing_deg", "o2_lambda", "lambda_cmd"]).unwrap();
+    assert!(sent(&c).iter().any(|x| x == "010C0D0B0E2444"), "one request for all six");
+    // supported-PID bitmasks decide what's offered
+    let keys = c.s.available_keys();
+    for k in ["pedal_pct", "cmd_throttle_pct", "o2_s2_v", "ambient_f", "fuel_rate_lph", "total_trim_pct", "lambda_err"] {
+        assert!(keys.contains(&k.to_string()), "{k}");
+    }
+    for k in ["oil_temp_f", "maf_gs", "boost_cmd_kpa"] {
+        assert!(!keys.contains(&k.to_string()), "{k} isn't supported by the demo car");
+    }
+}
+
+#[test]
+fn multi_pid_reply_parsing() {
+    use zerobidii::pids::by_key;
+    use zerobidii::session::parse_multi_pid;
+    let chunk: Vec<&'static zerobidii::pids::Reading> =
+        ["rpm", "speed_mph", "iat1_f", "lambda_cmd"].iter().map(|k| by_key(k).unwrap()).collect();
+    // 41 | 0C 0BB8 | 0D 3C | 44 8000 | 68 (7 bytes) | padding
+    let p = zerobidii::util::from_hex("410C0BB80D3C44800068033738000000000000").unwrap();
+    let got = parse_multi_pid(&p, &chunk).unwrap();
+    assert_eq!(got.len(), 4);
+    assert_eq!(got[&by_key("rpm").unwrap().request()], vec![0x0B, 0xB8]);
+    assert_eq!(got[&by_key("iat1_f").unwrap().request()], vec![0x03, 0x37, 0x38, 0, 0, 0, 0]);
+    // an unexpected PID stops the walk but keeps what came before
+    let p = zerobidii::util::from_hex("410C0BB8990D3C").unwrap();
+    assert_eq!(parse_multi_pid(&p, &chunk).unwrap().len(), 1);
+    // cut short: the partial PID is dropped, not guessed
+    let p = zerobidii::util::from_hex("410C0BB844").unwrap();
+    assert_eq!(parse_multi_pid(&p, &chunk).unwrap().len(), 1);
+    assert!(parse_multi_pid(&[0x7F, 0x01, 0x12], &chunk).is_none());
+    // and a real multi-frame (ISO-TP) reply from the demo car comes back whole
+    let c = make();
+    let v = c.s.read_keys(&["rpm", "speed_mph", "map_kpa", "timing_deg", "o2_lambda", "lambda_cmd"]).unwrap();
+    assert!(v.values().all(|x| x.is_some()), "{v:?}");
+}
+
+#[test]
+fn misfire_counters_with_unexpected_units_are_flagged() {
+    let c = make();
+    let ok = c.s.misfires(Some(60_000.0)).unwrap();
+    assert_eq!(ok["assessment"]["level"], "neutral");
+    assert_eq!(ok["cylinders"][1]["current"], 2);
+    c.car.lock().unwrap().misfire_uasid = 0x01;
+    let bad = c.s.misfires(Some(60_000.0)).unwrap();
+    assert_eq!(bad["assessment"]["level"], "units");
+    assert_eq!(bad["assessment"]["units_ok"], false);
+    c.car.lock().unwrap().misfire_uasid = 0x24;
+    c.car.lock().unwrap().misfires = [1, 40, 0, 2];
+    let one = c.s.misfires(Some(60_000.0)).unwrap();
+    assert_eq!(one["assessment"]["level"], "amber");
+    assert_eq!(one["assessment"]["outlier"], 2);
 }
 
 #[test]

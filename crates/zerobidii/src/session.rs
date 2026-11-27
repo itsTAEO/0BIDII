@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
@@ -35,6 +35,8 @@ pub struct Conn {
     pub supported: HashSet<u8>,
     pub vin: Option<String>,
     pub batching_ok: bool,
+    /// Mode 06 misfire MIDs the car offers (asked once).
+    pub misfire_mids: Option<Vec<u8>>,
     unanswered: HashSet<RequestKey>,
     misses: HashMap<RequestKey, u32>,
 }
@@ -43,6 +45,9 @@ pub struct Session {
     pub paths: Paths,
     conn: Mutex<Option<Conn>>,
     logger: Mutex<Option<Logger>>,
+    /// Latest value of every reading and when it arrived (unix seconds). Lets the dash show
+    /// what the logger reads instead of asking the car a second time.
+    live: Mutex<HashMap<String, (f64, f64)>>,
 }
 
 impl Default for Session {
@@ -53,7 +58,7 @@ impl Default for Session {
 
 impl Session {
     pub fn new(paths: Paths) -> Self {
-        Session { paths, conn: Mutex::new(None), logger: Mutex::new(None) }
+        Session { paths, conn: Mutex::new(None), logger: Mutex::new(None), live: Mutex::new(HashMap::new()) }
     }
 
     // ------------------------------------------------------------------ connect
@@ -103,6 +108,7 @@ impl Session {
             supported: HashSet::new(),
             vin: None,
             batching_ok: true,
+            misfire_mids: None,
             unanswered: HashSet::new(),
             misses: HashMap::new(),
         };
@@ -125,6 +131,7 @@ impl Session {
 
     pub fn disconnect(&self) {
         self.stop_logging();
+        self.live.lock().unwrap().clear();
         let c = self.conn.lock().unwrap().take();
         if let Some(mut c) = c {
             c.elm.close();
@@ -218,7 +225,48 @@ impl Session {
 
     /// Read a set of values right now. Unknown keys are ignored. None/empty = the defaults.
     pub fn read(&self, keys: Option<&[String]>) -> Result<Values> {
-        self.with_conn(|c| c.read(keys))
+        let v = self.with_conn(|c| c.read(keys))?;
+        let fresh: HashMap<String, f64> = v.iter().filter_map(|(k, x)| x.map(|x| (k.clone(), x))).collect();
+        self.remember(&fresh);
+        Ok(v)
+    }
+
+    /// Store values in the live cache.
+    pub fn remember(&self, values: &HashMap<String, f64>) {
+        let now = util::unix_now();
+        let mut live = self.live.lock().unwrap();
+        for (k, v) in values {
+            live.insert(k.clone(), (*v, now));
+        }
+    }
+
+    /// Latest cached values no older than `max_age_s` (None = too old or never read).
+    pub fn live_values(&self, keys: &[String], max_age_s: f64) -> Values {
+        let now = util::unix_now();
+        let live = self.live.lock().unwrap();
+        keys.iter().map(|k| (k.clone(), live.get(k).filter(|(_, t)| now - t <= max_age_s).map(|(v, _)| *v))).collect()
+    }
+
+    /// Is a drive log running right now?
+    pub fn logging_active(&self) -> bool {
+        self.logger.lock().unwrap().as_ref().is_some_and(|l| l.alive())
+    }
+
+    /// Codes, readiness, misfire counters and ECU calibration, read right now.
+    pub fn diagnostics(&self) -> Result<Value> {
+        self.with_conn(|c| c.diagnostics())
+    }
+
+    /// Misfire counters with the rate/threshold assessment. `revs` = engine revolutions this drive, when known.
+    pub fn misfires(&self, revs: Option<f64>) -> Result<Value> {
+        let cyls = self.with_conn(|c| Ok(c.misfires()))?;
+        let Some(cyls) = cyls else { return Ok(json!({"supported": false})) };
+        let th = crate::misfire::Thresholds::from_config(&self.paths.load_config());
+        let a = crate::misfire::assess(&cyls, revs.unwrap_or(0.0), &th);
+        let mut v = crate::misfire::to_json(&cyls, &a);
+        v["supported"] = json!(true);
+        v["thresholds"] = json!(th);
+        Ok(v)
     }
 
     pub fn read_keys(&self, keys: &[&str]) -> Result<Values> {
@@ -292,6 +340,28 @@ fn guess_port() -> Result<String> {
     Err(Error::adapter(format!(
         "Couldn't figure out which port is the adapter. Pair the Veepeak in your computer's Bluetooth settings, then pass the port explicitly. Ports seen: {names}"
     )))
+}
+
+/// Walk a mode-01 multi-PID reply ("41 0C xx xx 0D xx ..."), already ISO-TP reassembled.
+/// Each PID's length comes from the table. Stops at padding or a PID it didn't ask for and
+/// keeps what it parsed so far. None if the payload isn't a mode-01 reply at all.
+pub fn parse_multi_pid(payload: &[u8], chunk: &[&'static Reading]) -> Option<HashMap<RequestKey, Vec<u8>>> {
+    if payload.first() != Some(&0x41) {
+        return None;
+    }
+    let mut out = HashMap::new();
+    let mut i = 1;
+    while i < payload.len() {
+        let pid = payload[i];
+        let Some(r) = chunk.iter().find(|x| x.pid[0] == pid) else { break };
+        let n = r.length.unwrap_or(0);
+        if n == 0 || i + 1 + n > payload.len() {
+            break; // unsized or cut short: don't guess
+        }
+        out.insert(r.request(), payload[i + 1..i + 1 + n].to_vec());
+        i += 1 + n;
+    }
+    Some(out)
 }
 
 impl Conn {
@@ -408,8 +478,10 @@ impl Conn {
             }
         }
         let mut out: HashMap<RequestKey, Option<Vec<u8>>> = HashMap::new();
-        let batchable: Vec<&'static Reading> =
+        let mut batchable: Vec<&'static Reading> =
             unique.iter().copied().filter(|r| r.service == 0x01 && r.length.is_some() && r.target == "ecm").collect();
+        // Forum PIDs (67/68) go last in a request: if a car sizes one differently, only it is lost.
+        batchable.sort_by_key(|r| !r.is_standard());
         let mut singles: Vec<&'static Reading> = unique.iter().copied().filter(|r| !batchable.iter().any(|b| b.key == r.key)).collect();
 
         if self.batching_ok && !batchable.is_empty() {
@@ -417,9 +489,13 @@ impl Conn {
             while i < batchable.len() {
                 let chunk = &batchable[i..(i + MAX_PIDS_PER_REQUEST).min(batchable.len())];
                 let parsed = self.batch(chunk)?;
+                // Only PIDs the car lists as supported count as proof: a forum PID it simply
+                // doesn't have must not switch batching off for good.
+                let listed: Vec<RequestKey> =
+                    chunk.iter().filter(|r| r.is_standard() && self.supported.contains(&r.pid[0])).map(|r| r.request()).collect();
                 let bad = match &parsed {
                     None => true,
-                    Some(p) => chunk.len() > 1 && p.len() <= 1,
+                    Some(p) => listed.len() > 1 && listed.iter().filter(|k| p.contains_key(*k)).count() <= 1,
                 };
                 if bad {
                     // Car doesn't like several PIDs per request: go one at a time from now on.
@@ -459,24 +535,25 @@ impl Conn {
     fn batch(&mut self, chunk: &[&'static Reading]) -> Result<Option<HashMap<RequestKey, Vec<u8>>>> {
         let pids: Vec<u8> = chunk.iter().map(|x| x.pid[0]).collect();
         let replies: Vec<Reply> = self.elm.query(0x01, &pids, "ecm", None)?.into_iter().filter(|r| r.positive()).collect();
-        let Some(first) = replies.first() else { return Ok(None) };
-        let payload = &first.payload;
-        if payload[0] != 0x41 {
+        if replies.is_empty() {
             return Ok(None);
         }
         let mut out = HashMap::new();
-        let mut i = 1;
-        while i < payload.len() {
-            let pid = payload[i];
-            let Some(r) = chunk.iter().find(|x| x.pid[0] == pid) else {
-                return Ok(None); // unexpected layout – fall back to one PID at a time
-            };
-            let n = r.length.unwrap();
-            let end = (i + 1 + n).min(payload.len());
-            out.insert(r.request(), payload[i + 1..end].to_vec());
-            i += 1 + n;
+        let mut any_mode01 = false;
+        // On the functional address several modules can answer; each sends the PIDs it has.
+        // The engine computer is asked first, so its values win.
+        for rep in &replies {
+            match parse_multi_pid(&rep.payload, chunk) {
+                Some(got) => {
+                    any_mode01 = true;
+                    for (k, v) in got {
+                        out.entry(k).or_insert(v);
+                    }
+                }
+                None => continue,
+            }
         }
-        Ok(Some(out))
+        Ok(if any_mode01 { Some(out) } else { None })
     }
 
     fn single(&mut self, r: &Reading) -> Option<Vec<u8>> {
@@ -577,25 +654,212 @@ impl Conn {
 }
 
 // ---------------------------------------------------------------------- logger
+//
+// Log format (one row per request, see docs/data-collection.md):
+//
+//   timestamp, elapsed_s, tier, pull, <every reading>, <derived>, events, <misfire columns>
+//
+// Each row is ONE request to the car. Only the values that request returned are filled in;
+// everything else in the row is blank. Nothing is carried forward, so there is no stale value
+// to misread and every value in a row is from the same moment (lambda with its target, timing
+// with MAP and RPM). Derived columns are only filled when all their inputs are in the row,
+// with two documented exceptions: boost uses the latest barometer reading (read once before
+// the first row, then every slow cycle), and MPG uses the speed from the same polling cycle
+// (under a second old). Misfire rows (tier "misfire") carry per-cylinder counts at each
+// Mode 06 read.
 
 #[derive(Default)]
 struct LogCounters {
     rows: u64,
     errors: u64,
     last_error: Option<String>,
+    requests: IndexMap<String, u64>,
+    pulls: u32,
+    summary_file: Option<String>,
+    summary: Option<Value>,
+}
+
+/// Derived columns written after the readings.
+pub const LOG_DERIVED: &[(&str, &str)] = &[
+    ("boost_psi", "psi"),
+    ("total_trim_pct", "%"),
+    ("lambda_err", "lambda"),
+    ("gear", "-"),
+    ("mpg", "mpg"),
+    ("fuel_level_smooth_pct", "%"),
+];
+
+/// Misfire cylinders logged (the Civic has 4).
+pub const LOG_CYLINDERS: usize = 4;
+
+/// Column names of a tiered drive log for the given readings.
+pub fn log_columns(readings: &[String]) -> Vec<String> {
+    let mut cols: Vec<String> = ["timestamp", "elapsed_s", "tier", "pull"].iter().map(|s| s.to_string()).collect();
+    cols.extend(readings.iter().map(|k| format!("{k} ({})", unit_of(k))));
+    cols.extend(LOG_DERIVED.iter().map(|(k, u)| format!("{k} ({u})")));
+    cols.push("events".into());
+    for i in 1..=LOG_CYLINDERS {
+        cols.push(format!("misfire_cyl{i}"));
+    }
+    cols.extend(["misfire_total", "misfire_per_1k_revs", "misfire_units"].iter().map(|s| s.to_string()));
+    cols
 }
 
 pub struct Logger {
     path: PathBuf,
     started: f64,
+    mode: &'static str,
     counters: Arc<Mutex<LogCounters>>,
     alive: Arc<AtomicBool>,
     halt: Arc<Event>,
     handle: Option<JoinHandle<()>>,
 }
 
+/// Everything one logging thread keeps between requests.
+struct Run {
+    session: Arc<Session>,
+    started: f64,
+    fh: fs::File,
+    index: HashMap<String, usize>,
+    width: usize,
+    counters: Arc<Mutex<LogCounters>>,
+    stats: crate::trip::TripStats,
+    dcfg: crate::derive::DeriveConfig,
+    mth: crate::misfire::Thresholds,
+    revs: crate::misfire::RevCounter,
+    fuel: crate::derive::RollingMedian,
+    baro: Option<f64>,
+    cold: Option<bool>,
+    warm: bool,
+    last_speed: Option<(f64, f64)>,
+    last_lambda_cmd: Option<(f64, f64)>,
+}
+
+impl Run {
+    fn t(&self) -> f64 {
+        util::unix_now() - self.started
+    }
+
+    fn write(&mut self, t: f64, tier: crate::poller::Tier, pull: bool, cells: &[(String, String)]) {
+        let mut row = vec![String::new(); self.width];
+        row[0] = util::now_iso_millis();
+        row[1] = py_float(round_to(t, 3));
+        row[2] = tier.name().into();
+        row[3] = if pull { "1".into() } else { "0".into() };
+        for (k, v) in cells {
+            if let Some(&i) = self.index.get(k) {
+                row[i] = v.clone();
+            }
+        }
+        let _ = writeln!(self.fh, "{}", csv_row(&row));
+        let _ = self.fh.flush();
+        let mut c = self.counters.lock().unwrap();
+        c.rows += 1;
+        *c.requests.entry(tier.name().into()).or_default() += 1;
+    }
+
+    fn fail(&self, e: &Error) {
+        let mut c = self.counters.lock().unwrap();
+        c.errors += 1;
+        c.last_error = Some(e.to_string());
+    }
+
+    /// One request's values -> derived values, events, a log row and the trip stats.
+    fn record(&mut self, tier: crate::poller::Tier, vals: &Values, t: f64) -> HashMap<String, f64> {
+        use crate::derive;
+        let v: HashMap<String, f64> = vals.iter().filter_map(|(k, x)| x.map(|x| (k.clone(), x))).collect();
+        let g = |v: &HashMap<String, f64>, k: &str| v.get(k).copied();
+        if let Some(b) = g(&v, "baro_kpa") {
+            self.baro = Some(b);
+            self.stats.baro_kpa = Some(b);
+        }
+        if let Some(r) = g(&v, "rpm") {
+            self.revs.add(t, r);
+        }
+        if let Some(c) = g(&v, "ect_f").or(g(&v, "coolant_f")) {
+            if self.cold.is_none() {
+                self.cold = Some(c < self.dcfg.cold_start_f);
+                self.stats.cold_start = self.cold;
+            }
+            if c >= self.dcfg.cold_start_f {
+                self.warm = true;
+            }
+        }
+        if let Some(s) = g(&v, "speed_mph") {
+            self.last_speed = Some((t, s));
+        }
+        if let Some(l) = g(&v, "lambda_cmd") {
+            self.last_lambda_cmd = Some((t, l));
+        }
+        let mut d: HashMap<String, f64> = HashMap::new();
+        if let (Some(m), Some(b)) = (g(&v, "map_kpa"), self.baro) {
+            d.insert("boost_psi".into(), round_to((m - b) * pids::KPA_TO_PSI, 1));
+        }
+        if let (Some(a), Some(b)) = (g(&v, "stft_pct"), g(&v, "ltft_pct")) {
+            d.insert("total_trim_pct".into(), round_to(a + b, 1));
+        }
+        if let (Some(o), Some(c)) = (g(&v, "o2_lambda").or(g(&v, "o2_lambda_wb")), g(&v, "lambda_cmd")) {
+            d.insert("lambda_err".into(), round_to(o - c, 3));
+        }
+        if let (Some(r), Some(s)) = (g(&v, "rpm"), g(&v, "speed_mph")) {
+            if let Some(gear) = derive::gear(r, s, &self.dcfg) {
+                d.insert("gear".into(), gear as f64);
+            }
+        }
+        let fresh = |x: Option<(f64, f64)>| x.filter(|(t0, _)| t - t0 <= 1.0).map(|(_, v)| v);
+        if g(&v, "fuel_rate_lph").is_some() || g(&v, "maf_gs").is_some() {
+            let lph = derive::fuel_lph(g(&v, "fuel_rate_lph"), g(&v, "maf_gs"), fresh(self.last_lambda_cmd));
+            if let Some(mpg) = fresh(self.last_speed).and_then(|s| derive::mpg(s, lph)) {
+                d.insert("mpg".into(), mpg);
+            }
+        }
+        if let Some(f) = g(&v, "fuel_level_pct") {
+            d.insert("fuel_level_smooth_pct".into(), self.fuel.push(f));
+        }
+        let mut ev = derive::events(&v, &self.dcfg);
+        let mut watched: Vec<&str> = Vec::new();
+        if v.contains_key("rpm") && (v.contains_key("lambda_cmd") || v.contains_key("o2_lambda") || v.contains_key("o2_lambda_wb")) {
+            watched.push("fuel_cut");
+        }
+        if v.contains_key("pedal_pct") || v.contains_key("throttle_pct") {
+            watched.push("wot");
+        }
+        if self.cold == Some(true) && !self.warm {
+            ev.push("cold_start");
+        }
+        self.stats.events_at(t, &ev, &watched);
+        let pull = tier == crate::poller::Tier::Pull;
+        let mut cells: Vec<(String, String)> = Vec::new();
+        for (k, x) in v.iter().chain(d.iter()) {
+            let unit = LOG_DERIVED.iter().find(|(dk, _)| dk == k).map(|(_, u)| *u).unwrap_or_else(|| unit_of(k));
+            cells.push((format!("{k} ({unit})"), py_float(*x)));
+        }
+        cells.push(("events".into(), ev.join(";")));
+        self.write(t, tier, pull, &cells);
+        let mut all = v.clone();
+        all.extend(d);
+        self.stats.add(t, tier, &all);
+        self.session.remember(&all);
+        v
+    }
+
+    fn misfire_read(&mut self) {
+        let cyls = match self.session.with_conn(|c| Ok(c.misfires())) {
+            Ok(Some(c)) => c,
+            Ok(None) => return,
+            Err(e) => return self.fail(&e),
+        };
+        let a = crate::misfire::assess(&cyls, self.revs.revs, &self.mth);
+        let t = self.t();
+        let cells = crate::misfire::csv_cells(&cyls, &a, LOG_CYLINDERS);
+        self.write(t, crate::poller::Tier::Misfire, false, &cells);
+        self.stats.misfire = Some((cyls, a));
+    }
+}
+
 impl Logger {
     fn start(session: Arc<Session>, interval: f64, keys: Option<Vec<String>>, label: &str) -> Result<Logger> {
+        use crate::poller::{PollConfig, Scheduler, Step, Tier};
         let mut safe: String = label.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(40).collect();
         if safe.is_empty() {
             safe = "drive".into();
@@ -604,50 +868,115 @@ impl Logger {
         fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}_{safe}.csv", util::file_stamp()));
         let mut fh = fs::File::create(&path)?;
+        let cfg = session.paths.load_config();
+        let available = session.available_keys();
+        let custom = keys.as_ref().is_some_and(|k| !k.is_empty());
+        let poll = match &keys {
+            Some(k) if !k.is_empty() => PollConfig::custom(k, interval),
+            _ => PollConfig::from_config(&cfg),
+        }
+        .resolve(&available);
+        let readings: Vec<String> = poll.all_keys().into_iter().filter(|k| by_key(k).is_some()).collect();
+        let cols = log_columns(&readings);
+        writeln!(fh, "{}", csv_row(&cols))?;
+        let index: HashMap<String, usize> = cols.iter().enumerate().map(|(i, c)| (c.clone(), i)).collect();
         let counters = Arc::new(Mutex::new(LogCounters::default()));
         let alive = Arc::new(AtomicBool::new(true));
         let halt = Arc::new(Event::new());
         let started = util::unix_now();
-        let (c2, a2, h2) = (counters.clone(), alive.clone(), halt.clone());
+        let dcfg = crate::derive::DeriveConfig::from_config(&cfg);
+        let mut run = Run {
+            session: session.clone(),
+            started,
+            fh,
+            width: cols.len(),
+            index,
+            counters: counters.clone(),
+            stats: crate::trip::TripStats::new(&safe, &util::now_iso_seconds()),
+            mth: crate::misfire::Thresholds::from_config(&cfg),
+            revs: Default::default(),
+            fuel: crate::derive::RollingMedian::new(dcfg.fuel_median_window),
+            dcfg,
+            baro: None,
+            cold: None,
+            warm: false,
+            last_speed: None,
+            last_lambda_cmd: None,
+        };
+        let (a2, h2) = (alive.clone(), halt.clone());
+        let log_path = path.clone();
+        let tiered = !custom;
         let handle = thread::Builder::new().name("0bidii-logger".into()).spawn(move || {
-            let mut columns: Option<Vec<String>> = None;
-            while !h2.is_set() {
-                let t0 = Instant::now();
-                let values = match session.read(keys.as_deref()) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        // keep logging through hiccups
-                        let mut c = c2.lock().unwrap();
-                        c.errors += 1;
-                        c.last_error = Some(e.to_string());
-                        let give_up = c.errors > 20 && c.rows == 0;
-                        drop(c);
-                        if give_up {
-                            break;
-                        }
-                        h2.wait(Duration::from_secs(1));
-                        continue;
+            let mut sched = Scheduler::new(poll);
+            if tiered {
+                // Trip start: codes, readiness, misfire counters, ECU calibration.
+                run.stats.diag_start = run.session.with_conn(|c| c.diagnostics()).ok();
+                // Barometer first, so boost is right from the very first row.
+                if available.iter().any(|k| k == "baro_kpa") {
+                    if let Ok(v) = run.session.read_keys(&["baro_kpa"]) {
+                        let t = run.t();
+                        run.record(Tier::Startup, &v, t);
                     }
-                };
-                if columns.is_none() {
-                    let cols: Vec<String> = values.keys().cloned().collect();
-                    let mut header = vec!["timestamp".to_string(), "elapsed_s".to_string()];
-                    header.extend(cols.iter().map(|k| format!("{k} ({})", unit_of(k))));
-                    let _ = writeln!(fh, "{}", csv_row(&header));
-                    columns = Some(cols);
                 }
-                let cols = columns.as_ref().unwrap();
-                let mut row = vec![util::now_iso_millis(), py_float(round_to(util::unix_now() - started, 2))];
-                row.extend(cols.iter().map(|k| values.get(k).copied().flatten().map(py_float).unwrap_or_default()));
-                let _ = writeln!(fh, "{}", csv_row(&row));
-                let _ = fh.flush();
-                c2.lock().unwrap().rows += 1;
-                let left = interval - t0.elapsed().as_secs_f64();
-                util::wait_secs(&h2, left);
+            }
+            while !h2.is_set() {
+                let now = run.t();
+                let wait = sched.wait_s(now);
+                if wait > 0.0 {
+                    util::wait_secs(&h2, wait);
+                    continue;
+                }
+                let mut did_any = false;
+                for step in sched.plan(now) {
+                    if h2.is_set() {
+                        break;
+                    }
+                    match step {
+                        Step::Read { tier, keys } => {
+                            match run.session.read(Some(&keys)) {
+                                Ok(v) => {
+                                    did_any = true;
+                                    let t = run.t();
+                                    let fresh = run.record(tier, &v, t);
+                                    if sched.observe(&fresh, t) {
+                                        run.counters.lock().unwrap().pulls = sched.pulls;
+                                        break; // pull starts now: re-plan
+                                    }
+                                }
+                                Err(e) => run.fail(&e),
+                            }
+                        }
+                        Step::Misfire => run.misfire_read(),
+                    }
+                }
+                if !did_any {
+                    let give_up = {
+                        let c = run.counters.lock().unwrap();
+                        c.errors > 20 && c.rows == 0
+                    };
+                    if give_up {
+                        break;
+                    }
+                    if run.counters.lock().unwrap().errors > 0 {
+                        h2.wait(Duration::from_millis(500));
+                    }
+                }
+            }
+            if tiered && run.session.connected() {
+                run.misfire_read();
+                run.stats.diag_end = run.session.with_conn(|c| c.diagnostics()).ok();
+            }
+            run.stats.duration_s = run.t();
+            let summary = run.stats.summary();
+            let saved = crate::trip::save(&crate::trip::trips_dir(&run.session.paths.root), &log_path, &summary);
+            {
+                let mut c = run.counters.lock().unwrap();
+                c.summary_file = saved.ok().map(|p| p.to_string_lossy().to_string());
+                c.summary = Some(summary);
             }
             a2.store(false, Ordering::SeqCst);
         })?;
-        Ok(Logger { path, started, counters, alive, halt, handle: Some(handle) })
+        Ok(Logger { path, started, mode: if custom { "custom" } else { "tiered" }, counters, alive, halt, handle: Some(handle) })
     }
 
     pub fn alive(&self) -> bool {
@@ -666,10 +995,14 @@ impl Logger {
         json!({
             "logging": self.alive(),
             "file": self.path.to_string_lossy(),
+            "mode": self.mode,
             "rows": c.rows,
+            "requests_by_tier": c.requests,
+            "pulls": c.pulls,
             "seconds": round_to(util::unix_now() - self.started, 1),
             "errors": c.errors,
             "last_error": c.last_error,
+            "summary_file": c.summary_file,
         })
     }
 }

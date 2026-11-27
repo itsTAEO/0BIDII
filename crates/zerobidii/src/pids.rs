@@ -91,6 +91,21 @@ const fn forum(
     Reading { key, name, unit, service, pid, decode, length: None, target: "ecm", source, confirmed, note }
 }
 
+/// Give a forum mode-01 reading its full reply length so it can ride in a multi-PID request.
+const fn sized(mut r: Reading, length: usize) -> Reading {
+    r.length = Some(length);
+    r
+}
+
+/// Commanded / actual boost from PID 70 (kPa absolute). `bit` = the support bit in byte A,
+/// `at` = where the 2-byte value starts.
+fn boost70(d: &[u8], bit: u8, at: usize) -> Option<f64> {
+    if d.first()? & bit == 0 {
+        return None;
+    }
+    Some(round_to(u16_(d.get(at..)?)? * 0.03125, 1))
+}
+
 fn pct(d: &[u8]) -> Option<f64> {
     Some(round_to(b(d, 0)? * 100.0 / 255.0, 1))
 }
@@ -107,12 +122,15 @@ pub static READINGS: &[Reading] = &[
     std_("abs_load_pct", "Absolute load", "%", &[0x43], 2, |d| Some(round_to(u16_(d)? * 100.0 / 255.0, 1))),
     std_("throttle_pct", "Throttle position", "%", &[0x11], 1, pct),
     std_("pedal_pct", "Accelerator pedal position D", "%", &[0x49], 1, pct),
+    std_("cmd_throttle_pct", "Commanded throttle actuator", "%", &[0x4C], 1, pct),
     std_("timing_deg", "Ignition timing advance", "deg", &[0x0E], 1, |d| Some(b(d, 0)? / 2.0 - 64.0)),
     std_("runtime_s", "Time since engine start", "s", &[0x1F], 2, u16_),
     // --- air / boost
     std_("map_kpa", "Manifold absolute pressure", "kPa", &[0x0B], 1, |d| b(d, 0)),
     std_("baro_kpa", "Barometric pressure", "kPa", &[0x33], 1, |d| b(d, 0)),
     std_("maf_gs", "Mass air flow", "g/s", &[0x10], 2, |d| Some(u16_(d)? / 100.0)),
+    std_("boost_cmd_kpa", "Commanded boost pressure (absolute)", "kPa", &[0x70], 10, |d| boost70(d, 0x01, 1)),
+    std_("boost_act_kpa", "Actual boost pressure (absolute)", "kPa", &[0x70], 10, |d| boost70(d, 0x02, 3)),
     // --- fueling
     std_("stft_pct", "Short-term fuel trim (bank 1)", "%", &[0x06], 1, trim),
     std_("ltft_pct", "Long-term fuel trim (bank 1)", "%", &[0x07], 1, trim),
@@ -121,70 +139,89 @@ pub static READINGS: &[Reading] = &[
     }),
     std_("lambda_cmd", "Commanded lambda (1.00 = stoich)", "lambda", &[0x44], 2, |d| Some(round_to(u16_(d)? / 32768.0, 3))),
     std_("o2_lambda", "Wideband O2 lambda (B1S1)", "lambda", &[0x24], 4, |d| Some(round_to(u16_(d)? * 2.0 / 65536.0, 3))),
+    std_("o2_lambda_wb", "Wideband O2 lambda (B1S1, current-type sensor)", "lambda", &[0x34], 4, |d| {
+        Some(round_to(u16_(d)? * 2.0 / 65536.0, 3))
+    }),
+    std_("o2_s2_v", "Downstream O2 voltage (B1S2, catalyst health)", "V", &[0x15], 2, |d| Some(round_to(b(d, 0)? / 200.0, 3))),
+    std_("fuel_rate_lph", "Engine fuel rate", "L/h", &[0x5E], 2, |d| Some(round_to(u16_(d)? / 20.0, 2))),
     std_("fuel_level_pct", "Fuel level", "%", &[0x2F], 1, pct),
     // --- temps / electrical
     std_("coolant_f", "Coolant temp (standard PID)", "F", &[0x05], 1, |d| Some(c_to_f(b(d, 0)? - 40.0))),
     std_("iat_std_f", "Intake air temp (standard PID)", "F", &[0x0F], 1, |d| Some(c_to_f(b(d, 0)? - 40.0))),
     std_("cat_temp_f", "Catalyst temp (B1S1)", "F", &[0x3C], 2, |d| Some(c_to_f(u16_(d)? / 10.0 - 40.0))),
     std_("module_v", "Control module voltage", "V", &[0x42], 2, |d| Some(round_to(u16_(d)? / 1000.0, 2))),
+    std_("ambient_f", "Ambient air temp", "F", &[0x46], 1, |d| Some(c_to_f(b(d, 0)? - 40.0))),
+    std_("oil_temp_f", "Engine oil temp", "F", &[0x5C], 1, |d| Some(c_to_f(b(d, 0)? - 40.0))),
     // --- Honda-friendly temps the forums found (multi-sensor PIDs 67/68)
-    forum(
-        "ect_f",
-        "Coolant temp (ECT, sensor 1)",
-        "F",
-        0x01,
-        &[0x67],
-        |d| Some(c_to_f(b(d, 1)? - 40.0)),
-        FORUM,
-        true,
-        "Confirmed vs. an Autel scanner on a 10th-gen Civic. Formula B-40 C.",
+    sized(
+        forum(
+            "ect_f",
+            "Coolant temp (ECT, sensor 1)",
+            "F",
+            0x01,
+            &[0x67],
+            |d| Some(c_to_f(b(d, 1)? - 40.0)),
+            FORUM,
+            true,
+            "Confirmed vs. an Autel scanner on a 10th-gen Civic. Formula B-40 C.",
+        ),
+        3,
     ),
-    forum(
-        "iat1_f",
-        "Intake air temp, sensor 1 (pre-turbo)",
-        "F",
-        0x01,
-        &[0x68],
-        |d| Some(c_to_f(b(d, 1)? - 40.0)),
-        FORUM,
-        true,
-        "Confirmed vs. an Autel scanner on a 10th-gen Civic. Formula B-40 C.",
+    sized(
+        forum(
+            "iat1_f",
+            "Intake air temp, sensor 1 (pre-turbo)",
+            "F",
+            0x01,
+            &[0x68],
+            |d| Some(c_to_f(b(d, 1)? - 40.0)),
+            FORUM,
+            true,
+            "Confirmed vs. an Autel scanner on a 10th-gen Civic. Formula B-40 C.",
+        ),
+        7,
     ),
-    forum(
-        "iat2_f",
-        "Intake air temp, sensor 2 (maybe post-intercooler)",
-        "F",
-        0x01,
-        &[0x68],
-        |d| {
-            let v = *d.get(2)?;
-            if v == 0x00 || v == 0xFF {
-                None
-            } else {
-                Some(c_to_f(v as f64 - 40.0))
-            }
-        },
-        FORUM,
-        false,
-        "Byte C of PID 68. Should track sensor 1 at idle and climb under boost if it's the post-intercooler sensor.",
+    sized(
+        forum(
+            "iat2_f",
+            "Intake air temp, sensor 2 (maybe post-intercooler)",
+            "F",
+            0x01,
+            &[0x68],
+            |d| {
+                let v = *d.get(2)?;
+                if v == 0x00 || v == 0xFF {
+                    None
+                } else {
+                    Some(c_to_f(v as f64 - 40.0))
+                }
+            },
+            FORUM,
+            false,
+            "Byte C of PID 68. Should track sensor 1 at idle and climb under boost if it's the post-intercooler sensor.",
+        ),
+        7,
     ),
-    forum(
-        "iat3_f",
-        "Intake air temp, sensor 3 (maybe post-intercooler)",
-        "F",
-        0x01,
-        &[0x68],
-        |d| {
-            let v = *d.get(3)?;
-            if v == 0x00 || v == 0xFF {
-                None
-            } else {
-                Some(c_to_f(v as f64 - 40.0))
-            }
-        },
-        FORUM,
-        false,
-        "Byte D of PID 68. A ScanGauge code on the forum may point here instead of byte C.",
+    sized(
+        forum(
+            "iat3_f",
+            "Intake air temp, sensor 3 (maybe post-intercooler)",
+            "F",
+            0x01,
+            &[0x68],
+            |d| {
+                let v = *d.get(3)?;
+                if v == 0x00 || v == 0xFF {
+                    None
+                } else {
+                    Some(c_to_f(v as f64 - 40.0))
+                }
+            },
+            FORUM,
+            false,
+            "Byte D of PID 68. A ScanGauge code on the forum may point here instead of byte C.",
+        ),
+        7,
     ),
     // --- manufacturer (mode 22)
     forum(
@@ -216,13 +253,29 @@ pub struct Derived {
     pub calc: Calc,
 }
 
-pub static DERIVED: &[Derived] = &[Derived {
-    key: "boost_psi",
-    name: "Boost (MAP minus barometric)",
-    unit: "psi",
-    needs: &["map_kpa", "baro_kpa"],
-    calc: |v| round_to((v("map_kpa") - v("baro_kpa")) * KPA_TO_PSI, 1),
-}];
+pub static DERIVED: &[Derived] = &[
+    Derived {
+        key: "boost_psi",
+        name: "Boost (MAP minus barometric)",
+        unit: "psi",
+        needs: &["map_kpa", "baro_kpa"],
+        calc: |v| round_to((v("map_kpa") - v("baro_kpa")) * KPA_TO_PSI, 1),
+    },
+    Derived {
+        key: "total_trim_pct",
+        name: "Total fuel trim (short + long term)",
+        unit: "%",
+        needs: &["stft_pct", "ltft_pct"],
+        calc: |v| round_to(v("stft_pct") + v("ltft_pct"), 1),
+    },
+    Derived {
+        key: "lambda_err",
+        name: "Lambda error (measured minus commanded)",
+        unit: "lambda",
+        needs: &["o2_lambda", "lambda_cmd"],
+        calc: |v| round_to(v("o2_lambda") - v("lambda_cmd"), 3),
+    },
+];
 
 pub fn derived(key: &str) -> Option<&'static Derived> {
     DERIVED.iter().find(|d| d.key == key)
