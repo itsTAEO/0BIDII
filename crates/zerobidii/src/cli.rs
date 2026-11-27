@@ -120,8 +120,11 @@ pub enum Cmd {
         /// Stop after N seconds (default: until Ctrl+C)
         #[arg(long, default_value_t = 0.0)]
         seconds: f64,
+        /// Seconds between rows, only with --keys. The default log is tiered and reads as fast as
+        /// the car answers (rates: "polling" in ~/0BIDII/config.json)
         #[arg(long, default_value_t = 0.5)]
         interval: f64,
+        /// Log only these readings (comma-separated) instead of the tiered default set
         #[arg(long)]
         keys: Option<String>,
         #[arg(long, default_value = "drive")]
@@ -439,10 +442,12 @@ fn cmd_dash(c: &Common, paths: &Paths, interval: f64, keys: Option<String>, log:
     use crossterm::{cursor, execute, terminal};
 
     let s = connect(c, paths)?;
-    let keys = parse_keys(keys).unwrap_or_else(webdash::stream_keys);
+    let picked = parse_keys(keys);
+    let keys = picked.clone().unwrap_or_else(webdash::stream_keys);
     let mut meta = cluster::Meta { mock: s.is_mock(), started: util::unix_now(), logging: false };
     if log {
-        let st = s.start_logging(interval, Some(keys.clone()), label)?;
+        // Keys picked by hand log just those; otherwise the tiered default log.
+        let st = s.start_logging(interval, picked, label)?;
         meta.logging = true;
         say(&format!("Also logging to {}", st["file"].as_str().unwrap_or("")));
     }
@@ -455,7 +460,8 @@ fn cmd_dash(c: &Common, paths: &Paths, interval: f64, keys: Option<String>, log:
     let mut last = Instant::now();
     let result = (|| -> Result<()> {
         while !interrupted() {
-            let values = s.read(Some(&keys))?;
+            // While logging, show what the logger reads instead of asking the car twice.
+            let values = if s.logging_active() { s.live_values(&keys, 3.0) } else { s.read(Some(&keys))? };
             let now = Instant::now();
             let rate = 1.0 / (now - last).as_secs_f64().max(1e-3);
             last = now;
@@ -671,6 +677,9 @@ fn cmd_log(c: &Common, paths: &Paths, seconds: f64, interval: f64, keys: Option<
     let file = st["file"].as_str().unwrap_or("").to_string();
     say(&format!("Saved {} rows to {file}", st["rows"]));
     print_summary(Some(Path::new(&file)), paths);
+    if let Some(sf) = st["summary_file"].as_str() {
+        say(&format!("Trip summary (what Claude reads): {sf}"));
+    }
     Ok(())
 }
 

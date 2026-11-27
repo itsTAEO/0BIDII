@@ -306,7 +306,10 @@ impl Elm327 {
         let ident = self.at_timeout("ATZ", Some(Duration::from_secs(5)))?;
         sleep(Duration::from_millis(300));
         self.version = ident.iter().find(|l| l.to_uppercase().contains("ELM")).cloned().unwrap_or_else(|| ident.join(" "));
-        for cmd in ["ATE0", "ATL0", "ATS0", "ATH1", "ATCAF1", "ATAT1", "ATSP0"] {
+        // Echo off, no spaces, adaptive timing 2 (shortest waits). Headers stay ON (not ATH0): the
+        // parser needs them to tell the engine computer from the transmission and to reassemble
+        // multi-frame replies per module.
+        for cmd in ["ATE0", "ATL0", "ATS0", "ATH1", "ATCAF1", "ATAT2", "ATSP0"] {
             self.at(cmd)?;
         }
         // First request makes the adapter search for the protocol.
