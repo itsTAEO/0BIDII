@@ -240,3 +240,51 @@ test("fast multi-PID request carries lambda with its target and timing with MAP/
   assert.equal(got["44"], 1);
   assert.equal(Math.round(OBD.decodeMulti("41491A4C2D", ["49", "4C"])["49"]), 10);
 });
+
+test("DID reply outcomes for the hunt tally", () => {
+  assert.equal(OBD.didOutcome("62 26 14 5A 01\r>", "2614"), "ok");
+  assert.equal(OBD.didOutcome("7F 22 31\r>", "2614"), "nrc:31");
+  assert.equal(OBD.didOutcome("7F2211\r", "2614"), "nrc:11");
+  assert.equal(OBD.didOutcome("NO DATA\r", "2614"), "silent");
+  assert.equal(OBD.didOutcome("", "2614"), "silent");
+});
+
+// A fake BLE ELM327: answers each command through link._data, except the ones `stall` swallows.
+function fakeLink(reply, stall) {
+  const link = new OBD.ElmLink();
+  const sent = [];
+  let pending = "";
+  link.connected = true;
+  link.tx = {
+    properties: { writeWithoutResponse: true },
+    writeValueWithoutResponse: async (chunk) => {
+      pending += new TextDecoder().decode(chunk);
+      if (!pending.endsWith("\r")) return;
+      const c = pending.trim();
+      pending = "";
+      sent.push(c);
+      if (stall(c, sent)) return; // adapter wedged: never sends ">"
+      setTimeout(() => link._data(reply(c) + "\r\r>"), 5);
+    },
+  };
+  return { link, sent };
+}
+
+test("hunt recovers when the adapter stalls on ATSH7E0", async () => {
+  let stalls = 1;
+  const { link, sent } = fakeLink(
+    (c) => (c.startsWith("22") ? "7F2231" : c === "ATI" ? "ELM327 v1.5" : "OK"),
+    (c) => c === "ATSH7E0" && stalls-- > 0,
+  );
+  const tally = {};
+  const out = await link.readDids([0x1000, 0x1001], tally);
+  assert.deepEqual(out, { 1000: null, 1001: null });
+  assert.equal(tally["nrc:31"], 2);
+  assert.deepEqual(sent.slice(0, 3), ["ATSH7E0", "ATI", "ATSH7E0"]);
+  assert.equal(sent.at(-1), "ATSH7DF");
+});
+
+test("hunt gives a clear error when the adapter won't answer at all", async () => {
+  const { link } = fakeLink(() => "OK", () => true);
+  await assert.rejects(link.readDids([0x1000]), /stopped answering/);
+});

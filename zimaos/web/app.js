@@ -1049,7 +1049,16 @@
     if (!elm || !elm.connected) return toast("Connect first", true);
     if (!elm.isCan) return toast("Your adapter isn't on CAN, so this can't run", true);
     H.sweeping = true; H.stop = false; H.msg = "";
+    H.tally = {};
     renderHunt();
+    // Start from an adapter that answers: if the last scan ended on a stall, clear it now
+    // instead of failing on the first command again.
+    if (!(await elm.recover())) {
+      H.sweeping = false;
+      H.msg = "The adapter isn't answering. Unplug it for 10 seconds (or reconnect), then tap Continue.";
+      renderHunt();
+      return;
+    }
     try {
       for (const b of HUNT_BLOCKS) {
         const name = blockName(b);
@@ -1068,7 +1077,17 @@
           }
           const chunk = [];
           for (let k = 0; k < 16 && did <= b[1]; k++, did++) chunk.push(did);
-          const got = await elm.readDids(chunk);
+          H.cursor = { block: name, next: chunk[0] }; // so a stop here resumes at this chunk
+          let got;
+          for (let attempt = 0; ; attempt++) {
+            try { got = await elm.readDids(chunk, H.tally); break; }
+            catch (e) {
+              // One stall shouldn't end a 20-minute scan: recover the adapter and retry once.
+              if (attempt >= 1 || !elm.connected || H.stop) throw e;
+              await new Promise((r) => setTimeout(r, 1000));
+              await elm.recover();
+            }
+          }
           let any = false;
           for (const [h, bytes] of Object.entries(got || {})) if (bytes) { H.found[h] = toHex(bytes); any = true; }
           silent = any ? 0 : silent + chunk.length;
@@ -1082,7 +1101,7 @@
       }
       H.msg = "Scan finished.";
     } catch (e) {
-      H.msg = "Scan stopped: " + e.message;
+      H.msg = "Scan stopped: " + e.message + (/answering/.test(e.message) ? "" : " Tap Continue to pick up where it left off.");
     } finally {
       H.sweeping = false;
       await saveHunt();
@@ -1178,6 +1197,30 @@
     renderHunt();
   }
 
+  // What the engine computer said to this run's requests, and what that means for the hunt.
+  // 31 = no such ID (normal for empty ranges); 11 / 7F = it won't take ID reads at all in its
+  // normal mode; 33 = locked behind security access.
+  function huntReplies(t) {
+    if (!t) return "";
+    const nrc = Object.entries(t).filter(([k]) => k.startsWith("nrc:"));
+    const asked = Object.values(t).reduce((a, b) => a + b, 0);
+    if (!asked) return "";
+    const n = (k) => t[k] || 0;
+    const parts = [`${asked.toLocaleString()} asked`, `${n("ok")} answered`];
+    for (const [k, v] of nrc) parts.push(`${v.toLocaleString()} refused (${k.slice(4)})`);
+    if (n("silent")) parts.push(`${n("silent").toLocaleString()} no reply`);
+    if (n("timeout")) parts.push(`${n("timeout")} timed out`);
+    let why = "";
+    const share = (k) => n(k) / asked;
+    if (asked >= 200 && !n("ok")) {
+      if (share("nrc:11") + share("nrc:7F") > 0.8) why = "The engine computer says it doesn't take ID reads in its normal mode, so oil temp can't be found this way on this car.";
+      else if (share("nrc:33") > 0.8) why = "The engine computer wants a security unlock before it answers. The hunt won't do that (it stays read-only).";
+      else if (share("silent") + share("timeout") > 0.8) why = "Nothing is answering at 7E0. The adapter may not be reaching the engine computer: try reconnecting.";
+      else if (share("nrc:31") > 0.8) why = "It's answering, just “no such ID” so far. That's normal for empty ranges: keep scanning.";
+    }
+    return parts.join(" · ") + (why ? ". " + why : "");
+  }
+
   function renderHunt(progressOnly) {
     const el = $("#huntCard");
     if (!el) return;
@@ -1207,6 +1250,7 @@
       <div class="row spread small" style="margin-top:6px"><b>3 · Analyze</b></div>
       <div class="grid g2" style="margin-top:8px"><button class="btn" id="huntAnalyze">Analyze</button><button class="btn ghost" id="huntClear">Clear recording</button></div>
       ${H.msg ? `<div class="note small" style="margin-top:10px">${esc(H.msg)}</div>` : ""}
+      ${!H.sweeping && huntReplies(H.tally) ? `<p class="small muted" style="margin-top:8px">Last scan: ${esc(huntReplies(H.tally))}</p>` : ""}
       ${H.cands && H.cands.length ? `<div class="stack small" style="margin-top:10px">${H.cands.map((c, k) => `
         <div class="card" style="padding:10px 12px">
           <div class="row spread"><b>ID ${c.did} · byte ${c.offset}${c.kind === "w10c40" ? "–" + (c.offset + 1) : ""}</b><span class="chip ${c.copy ? "" : "green"}">${c.copy ? "copy of coolant" : "candidate"}</span></div>
