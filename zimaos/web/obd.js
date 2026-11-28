@@ -288,6 +288,16 @@
     return null;
   }
 
+  // How the engine computer answered a "22 <id>" request, for the hunt's tally:
+  // "ok" (data), "nrc:31" (7F 22 31 = no such ID, 11 = service not supported, 7F = not in this
+  // session, 33 = security), "silent" (NO DATA / nothing), or null for a reply we can't read.
+  function didOutcome(raw, hex4) {
+    const v = didBytes(raw, hex4);
+    if (Array.isArray(v)) return "ok";
+    for (const msg of messages(raw)) if (msg.startsWith("7F22") && msg.length >= 6) return "nrc:" + msg.slice(4, 6);
+    return isError(raw) ? "silent" : null;
+  }
+
   function dtcCode(hex4) {
     const b1 = parseInt(hex4.slice(0, 2), 16);
     return "PCBU"[b1 >> 6] + ((b1 >> 4) & 3) + hex4.charAt(1) + hex4.slice(2, 4);
@@ -535,22 +545,56 @@
       return cyls.length ? cyls : null;
     }
 
+    // Get a stalled adapter answering again. A command our side gave up on can leave the ELM
+    // still busy (or a BLE adapter wedged), and every command after it then times out too.
+    // Anything sent aborts a pending request; if even ATI gets no answer, warm-start it and
+    // put back the settings open() made. Returns false if it still won't answer.
+    async recover() {
+      if (!this.connected) return false;
+      const settle = async () => { await new Promise((r) => setTimeout(r, 300)); this.buf = ""; };
+      try { await this.cmd("ATI", 2500); await settle(); return true; } catch (_) { /* try harder */ }
+      try { await this.cmd("ATWS", 5000); } catch (_) { return false; }
+      for (const c of ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT2"]) await this.cmd(c, 2000).catch(() => "");
+      await settle();
+      return true;
+    }
+
+    async _header(h) {
+      try { await this.cmd(h, 3000); }
+      catch (e) {
+        if (!(await this.recover())) throw new Error("The adapter stopped answering. Unplug it for 10 seconds (or reconnect), then tap Continue.");
+        await this.cmd(h, 3000);
+      }
+    }
+
     // Read Honda data identifiers from the engine computer (11-bit 7E0). Read-only: the only
     // request built here is "22 <hi> <lo>" (UDS ReadDataByIdentifier). Header goes back to
     // the normal broadcast (7DF) afterwards. Returns { "2614": [bytes] | null, ... }.
-    async readDids(dids) {
+    // `tally`, if given, counts how each request was answered (see didOutcome).
+    async readDids(dids, tally) {
       if (!this.isCan) return null;
       const out = {};
-      await this.cmd("ATSH7E0", 1500);
+      const count = (k) => { if (tally) tally[k] = (tally[k] || 0) + 1; };
+      await this._header("ATSH7E0");
       try {
         for (const did of dids) {
           const h = (typeof did === "number" ? did.toString(16) : did).toUpperCase().padStart(4, "0");
           if (!/^[0-9A-F]{4}$/.test(h)) continue;
-          let v = didBytes(await this.cmd("22" + h, 1500).catch(() => ""), h);
+          let raw = await this.cmd("22" + h, 1500).catch(() => null);
+          if (raw === null) {
+            // Our side timed out, so the adapter may still be busy: get it back before going on.
+            count("timeout");
+            await this._header("ATSH7E0");
+            out[h] = null;
+            continue;
+          }
+          let v = didBytes(raw, h);
           if (v === "pending") {
             await new Promise((r) => setTimeout(r, 300));
-            v = didBytes(await this.cmd("22" + h, 2500).catch(() => ""), h);
+            raw = await this.cmd("22" + h, 2500).catch(() => "");
+            v = didBytes(raw, h);
           }
+          count(didOutcome(raw, h) || "other");
           out[h] = Array.isArray(v) ? v : null;
         }
       } finally {
@@ -571,5 +615,5 @@
     }
   }
 
-  return { SERVICES, describeBleError, mode06Records, misfiresFrom, misfireAssess, revsAdd, MISFIRE_THRESHOLDS, UASID_COUNTS, didBytes, PIDS, lines, isError, messages, pidBytes, decodePid, decodeMulti, MULTI_MAX, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
+  return { SERVICES, describeBleError, mode06Records, misfiresFrom, misfireAssess, revsAdd, MISFIRE_THRESHOLDS, UASID_COUNTS, didBytes, didOutcome, PIDS, lines, isError, messages, pidBytes, decodePid, decodeMulti, MULTI_MAX, supportedFrom, parseDtcs, dtcCode, ElmLink, KPA_TO_PSI };
 });
