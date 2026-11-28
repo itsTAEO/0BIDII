@@ -257,6 +257,18 @@ pub fn export_zip(store: &Store, tz_offset_min: i64) -> ApiResult<Vec<u8>> {
 /// Trip samples as CSV. Headers carry units (speed_mph, boost_psi...). Only columns with data
 /// are included. A blank cell means that reading wasn't taken in that sample; gap_s marks a hole
 /// in the recording (seconds since the previous sample).
+/// Download name for a trip: the local date and time it finished, e.g.
+/// `0BIDII-trip-2026-11-27_18-51.csv`. "Finished" is the last sample's time; a trip with no
+/// samples falls back to its id. `tz_offset_min` is the browser's getTimezoneOffset().
+pub fn trip_csv_name(samples: &[Map<String, Value>], tid: i64, tz_offset_min: i64) -> String {
+    let last =
+        samples.iter().filter_map(|s| s.get("ts").and_then(Value::as_f64)).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.max(t))));
+    match last.and_then(|ts| chrono::DateTime::from_timestamp_millis((ts * 1000.0).round() as i64)) {
+        Some(d) => format!("0BIDII-trip-{}.csv", (d - Duration::minutes(tz_offset_min)).naive_utc().format("%Y-%m-%d_%H-%M")),
+        None => format!("0BIDII-trip-{tid}.csv"),
+    }
+}
+
 pub fn trip_csv(samples: &[Map<String, Value>]) -> Vec<u8> {
     let mut present: Vec<String> = Vec::new();
     for s in samples {

@@ -152,6 +152,14 @@ label.f > input:focus, label.f > select:focus, label.f > textarea:focus, .inp:fo
 .tile .v small { font-size: 12px; color: var(--dim); font-weight: 600; margin-left: 2px; }
 .tile.warn .v { color: var(--amber); }
 .tile.hot .v { color: var(--red); }
+.tile.cold .v { color: var(--blue); }
+.tile.tap { cursor: pointer; }
+.tile.tap:hover, .tile.tap:focus-visible { border-color: var(--dim); outline: none; }
+.mf-row { display: grid; grid-template-columns: 64px 1fr 64px 44px; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.mf-row .num { text-align: right; font-weight: 700; }
+.mf-row.hot b, .mf-row.hot .num:not(.faint) { color: var(--red); }
+.mf-head { padding: 4px 0; border-bottom: 1px solid var(--line); }
+.mf-head span:nth-child(n+3) { text-align: right; }
 .connect-card { text-align: center; padding: 26px 18px; }
 .connect-card p { margin: 8px 0 16px; }
 .note { background: var(--panel-2); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; color: var(--dim); }

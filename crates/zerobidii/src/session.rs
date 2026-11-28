@@ -706,7 +706,8 @@ pub fn log_columns(readings: &[String]) -> Vec<String> {
 }
 
 pub struct Logger {
-    path: PathBuf,
+    /// Where the log is: named for when recording started, renamed to when it finished.
+    path: Arc<Mutex<PathBuf>>,
     started: f64,
     mode: &'static str,
     counters: Arc<Mutex<LogCounters>>,
@@ -905,6 +906,9 @@ impl Logger {
         };
         let (a2, h2) = (alive.clone(), halt.clone());
         let log_path = path.clone();
+        let shared_path = Arc::new(Mutex::new(path));
+        let path2 = shared_path.clone();
+        let label = safe.clone();
         let tiered = !custom;
         let handle = thread::Builder::new().name("0bidii-logger".into()).spawn(move || {
             let mut sched = Scheduler::new(poll);
@@ -968,6 +972,12 @@ impl Logger {
             }
             run.stats.duration_s = run.t();
             let summary = run.stats.summary();
+            // Name the finished log for when the drive ended (close it first so the rename is
+            // clean everywhere). If the rename fails the log keeps its start-time name.
+            drop(run.fh);
+            let finished = finished_log_path(&log_path, &label);
+            let log_path = if finished != log_path && fs::rename(&log_path, &finished).is_ok() { finished } else { log_path };
+            *path2.lock().unwrap() = log_path.clone();
             let saved = crate::trip::save(&crate::trip::trips_dir(&run.session.paths.root), &log_path, &summary);
             {
                 let mut c = run.counters.lock().unwrap();
@@ -976,7 +986,15 @@ impl Logger {
             }
             a2.store(false, Ordering::SeqCst);
         })?;
-        Ok(Logger { path, started, mode: if custom { "custom" } else { "tiered" }, counters, alive, halt, handle: Some(handle) })
+        Ok(Logger {
+            path: shared_path,
+            started,
+            mode: if custom { "custom" } else { "tiered" },
+            counters,
+            alive,
+            halt,
+            handle: Some(handle),
+        })
     }
 
     pub fn alive(&self) -> bool {
@@ -994,7 +1012,7 @@ impl Logger {
         let c = self.counters.lock().unwrap();
         json!({
             "logging": self.alive(),
-            "file": self.path.to_string_lossy(),
+            "file": self.path.lock().unwrap().to_string_lossy(),
             "mode": self.mode,
             "rows": c.rows,
             "requests_by_tier": c.requests,
@@ -1005,6 +1023,20 @@ impl Logger {
             "summary_file": c.summary_file,
         })
     }
+}
+
+/// `<finish stamp>_<label>.csv` next to the running log, with `-2`, `-3`… if that name is taken.
+/// Same stamp format as the start-time name, so logs still sort by name.
+fn finished_log_path(running: &Path, label: &str) -> PathBuf {
+    let dir = running.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stamp = util::file_stamp();
+    let mut p = dir.join(format!("{stamp}_{label}.csv"));
+    let mut n = 2;
+    while p.exists() && p != running {
+        p = dir.join(format!("{stamp}_{label}-{n}.csv"));
+        n += 1;
+    }
+    p
 }
 
 fn csv_row(cells: &[String]) -> String {

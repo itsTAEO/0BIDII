@@ -226,6 +226,11 @@ fn telemetry_trip_stats_and_csv() {
     assert_eq!(lines.len(), 63);
     assert_eq!(lines[0].split(',').collect::<Vec<_>>(), ["time", "rpm", "speed_mph", "boost_psi", "coolant_f"]);
     assert!(lines[1].starts_with("2025-10-09T08:53:20.000Z,2500,60,5.5,190"), "{}", lines[1]);
+    // named for when the trip finished (last sample, 08:54:21Z), in the browser's local time
+    let r = req(&format!("{u}/api/trips/{}/csv", t["id"]), "GET", None, None, &[]);
+    assert_eq!(r.header("Content-Disposition"), Some("attachment; filename=\"0BIDII-trip-2025-10-09_08-54.csv\""));
+    let r = req(&format!("{u}/api/trips/{}/csv?tzo=300", t["id"]), "GET", None, None, &[]);
+    assert_eq!(r.header("Content-Disposition"), Some("attachment; filename=\"0BIDII-trip-2025-10-09_03-54.csv\""));
     assert_eq!(get(&format!("{u}/api/link"))["snapshot"]["odometer"], 40000);
     assert_eq!(req(&format!("{u}/api/telemetry"), "POST", Some(json!({"trip": "../x", "samples": []})), None, &[]).code, 400);
     send(&format!("{u}/api/trips/{}", t["id"]), "DELETE", json!({}));

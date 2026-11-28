@@ -467,11 +467,15 @@
       <text x="${cx}" y="${cy + 70}" text-anchor="middle">×1000 r/min</text>
     </svg>`;
   }
-  const hotCoolant = (v) => (v > 230 ? "hot" : v < 150 ? "warn" : "");
+  // A cold engine isn't a fault: below 150°F the tile goes blue (still warming up), not amber.
+  // ECT 2 is a second sensor that runs far cooler than the engine (radiator side), so it only
+  // flags when hot; giving it the engine's cold threshold kept it amber the whole drive.
+  const hotCoolant = (v) => (v > 230 ? "hot" : v < 150 ? "cold" : "");
+  const hotOnly = (v) => (v > 230 ? "hot" : "");
   const TILES = [
     ["coolant", "Coolant", "°F", 0, hotCoolant],
     ["ect", "ECT", "°F", 0, hotCoolant],
-    ["ect2", "ECT 2", "°F", 0, hotCoolant],
+    ["ect2", "ECT 2", "°F", 0, hotOnly],
     ["iat", "Intake air", "°F", 0],
     ["iat1", "IAT 1", "°F", 0],
     ["iat2", "IAT 2", "°F", 0],
@@ -519,7 +523,7 @@
     let tiles = TILES.filter(([k]) => (MULTI.includes(k) ? live && L.v[k] != null : !live || L.supported.length === 0 || L.v[k] != null || pidFor(k)))
       .map(([k, label, unit]) => `<div class="tile" id="t_${k}"><div class="k">${label}</div><div class="v num"><span>—</span><small>${unit}</small></div></div>`).join("");
     if (live) tiles += (S.hunt.pins || []).map((p, i) => `<div class="tile" id="t_pin${i}"><div class="k">${esc(p.name)}</div><div class="v num"><span>—</span><small>${esc(pinUnit(p))}</small></div></div>`).join("");
-    if (live && L.misfireOk !== false) tiles += `<div class="tile" id="t_misfire"><div class="k">Misfires</div><div class="v num"><span>…</span><small class="sub"></small></div></div>`;
+    if (live && L.misfireOk !== false) tiles += `<div class="tile tap" id="t_misfire" role="button" tabindex="0" aria-label="Misfires: tap for each cylinder"><div class="k">Misfires ›</div><div class="v num"><span>…</span><small class="sub"></small></div></div>`;
     $("#view").innerHTML = `${top}
       <div class="dash ${live ? "fit" : ""}"><div class="dash-gauges">
       <div class="cluster" style="${live ? "" : "opacity:.45"}">${tachSvg()}
@@ -608,12 +612,46 @@
     const a = OBD.misfireAssess(m, revs);
     // Count plus the rate; colour only when the rate or one cylinder says so (see misfireAssess).
     $("span", el).textContent = a.unitsOk ? a.total : "?";
-    el.className = "tile " + ({ warn: "warn", hot: "hot", units: "warn" }[a.level] || "");
+    el.className = "tile tap " + ({ warn: "warn", hot: "hot", units: "warn" }[a.level] || "");
     const rate = a.rate != null && revs >= OBD.MISFIRE_THRESHOLDS.minRevs ? `${a.rate}/1k rev ` : "";
     $(".sub", el).innerHTML = (a.unitsOk ? rate : "units? ") +
       m.map((c) => `<i class="${c.cyl === a.outlier ? "hot" : ""}">${c.cyl}·${c.current ?? "—"}</i>`).join(" ");
     el.title = a.why + ". This drive, per cylinder. Rolling average: " + m.map((c) => `cyl ${c.cyl} ${c.average ?? "—"}`).join(", ");
   }
+  // Tap the Misfires tile: every cylinder, this drive and the ECU's rolling average. The tile
+  // itself only has room for a one-line summary, and hides it entirely on short screens.
+  function misfireSheet() {
+    const m = S.live.misfires;
+    if (!m || !m.length) return toast("No misfire counts from the car yet. They're read about every 30 s.");
+    const revs = (S.live.revState && S.live.revState.revs) || 0;
+    const a = OBD.misfireAssess(m, revs);
+    const top = Math.max(1, ...m.map((c) => c.current || 0));
+    const rows = m.map((c) => {
+      const n = c.current;
+      const flag = c.cyl === a.outlier ? "hot" : "";
+      const w = n == null ? 0 : Math.round((n / top) * 100);
+      return `<div class="mf-row ${flag}">
+          <b>Cyl ${c.cyl}</b>
+          <div class="bar ${flag ? "red" : ""}"><b style="width:${w}%"></b></div>
+          <span class="num">${n ?? "—"}</span>
+          <span class="num faint">${c.average ?? "—"}</span>
+        </div>`;
+    }).join("");
+    const rate = a.rate != null && revs >= OBD.MISFIRE_THRESHOLDS.minRevs ? `${a.rate} per 1,000 revs` : "Rate shows after a few minutes of driving";
+    const when = S.live.misfireAt ? ` · read ${ago(new Date(S.live.misfireAt).toISOString())}` : "";
+    openSheet(`<h3>Misfires by cylinder</h3>
+      <div class="note ${a.level === "ok" ? "" : "warn"}">${esc(a.why)}.</div>
+      <div class="mf-row mf-head small muted"><span>Cylinder</span><span></span><span>This drive</span><span>Avg</span></div>
+      ${rows}
+      <p class="small muted" style="margin-top:12px">${esc(rate)}${a.unitsOk ? "" : " · units look wrong, counts may not be misfires"}${when}. "Avg" is the ECU's rolling average over recent drives. One cylinder well above the others points at that cylinder's coil or plug.</p>
+      <div class="actions"><button class="btn primary" data-a="close">Done</button></div>`, (el) => {
+      el.addEventListener("click", (e) => { if (e.target.closest("[data-a=close]")) closeSheet(); });
+    });
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest("#t_misfire")) misfireSheet(); });
+  document.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && document.activeElement?.id === "t_misfire") { e.preventDefault(); misfireSheet(); }
+  });
 
   // ------------------------------------------------------------ LINK
   async function loadLink() {
@@ -919,7 +957,7 @@
         <div class="row spread"><b>${new Date(t.started).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</b><span class="small muted">${esc(dur(t))}</span></div>
         <div class="meta row small muted" style="flex-wrap:wrap;gap:12px;margin-top:4px"><span class="num">${fix(t.distance_mi, 1)} mi</span><span class="num">top ${int(t.max_speed)} mph</span><span class="num">${int(t.max_rpm)} rpm</span>${t.max_boost ? `<span class="num">${fix(t.max_boost, 1)} psi</span>` : ""}<span>${esc(t.source)}</span></div>
         <canvas class="chart hide"></canvas>
-        <div class="row" style="margin-top:10px;gap:8px"><button class="btn small" data-a="chart">Chart</button><a class="btn small" href="/api/trips/${t.id}/csv" download>CSV</a><span style="flex:1"></span><button class="btn ghost small" data-a="del">Delete</button></div>
+        <div class="row" style="margin-top:10px;gap:8px"><button class="btn small" data-a="chart">Chart</button><a class="btn small" href="/api/trips/${t.id}/csv?tzo=${tzo()}" download>CSV</a><span style="flex:1"></span><button class="btn ghost small" data-a="del">Delete</button></div>
       </div>`).join("")}`;
     $("#tpSync")?.addEventListener("click", async () => { await syncQueue(); renderTrips(); });
     $$("[data-trip]").forEach((card) => card.addEventListener("click", async (e) => {

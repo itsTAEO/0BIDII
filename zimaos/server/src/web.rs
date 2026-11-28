@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use zb_httpd::{Handler, Request, Response};
 
-use crate::export::{export_markdown, export_zip, local_now, trip_csv};
+use crate::export::{export_markdown, export_zip, local_now, trip_csv, trip_csv_name};
 use crate::store::{ascii_name, Store, CATEGORIES};
 use crate::{num, ApiError, ApiResult, APP_ID, MAX_JSON, MAX_UPLOAD, VERSION};
 
@@ -276,8 +276,11 @@ impl App {
             }
             ("trips", 3, _) if parts[2] == "csv" && get => {
                 let tid = int_or_404(parts[1])?;
-                return Ok(send_bytes(200, trip_csv(&store.trip_samples(tid)?), "text/csv; charset=utf-8")
-                    .header("Content-Disposition", format!("attachment; filename=\"0BIDII-trip-{tid}.csv\"")));
+                let tzo = num(&json!(q("tzo"))).unwrap_or(0.0) as i64;
+                let samples = store.trip_samples(tid)?;
+                let name = trip_csv_name(&samples, tid, tzo);
+                return Ok(send_bytes(200, trip_csv(&samples), "text/csv; charset=utf-8")
+                    .header("Content-Disposition", format!("attachment; filename=\"{name}\"")));
             }
             ("dtc", 1, "GET") => {
                 let limit = num(&json!(q("limit"))).filter(|l| *l != 0.0).unwrap_or(50.0) as i64;
