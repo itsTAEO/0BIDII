@@ -150,6 +150,17 @@ fn logging_writes_csv_and_summary() {
     assert_eq!(st["mode"], "tiered");
     let file = st["file"].as_str().unwrap();
     assert!(file.ends_with("_unit_test.csv"));
+    // renamed to when it finished: one file, no start-time copy left behind, stamp from the stop
+    let csvs: Vec<_> = std::fs::read_dir(c.s.paths.logs())
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "csv"))
+        .collect();
+    assert_eq!(csvs.len(), 1, "{csvs:?}");
+    assert_eq!(csvs[0].to_string_lossy(), file);
+    let name = std::path::Path::new(file).file_name().unwrap().to_string_lossy().to_string();
+    let floor = (chrono::Local::now() - chrono::Duration::seconds(2)).format("%Y%m%d-%H%M%S").to_string();
+    assert!(name[..15] >= *floor, "{name} should be stamped at the stop, not the start");
     assert!(header.join(",").starts_with("timestamp,elapsed_s,tier,pull,rpm (rpm)"), "{header:?}");
     assert!(header.iter().any(|h| h == "misfire_cyl4") && header.iter().any(|h| h == "events"));
     let summ = summarize_log(Some(std::path::Path::new(file)), &c.s.paths.logs()).unwrap();
