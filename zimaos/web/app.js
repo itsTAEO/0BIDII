@@ -1132,15 +1132,38 @@
       if (H.buf.length && (now - huntFlushedAt > 30000 || H.buf.length > 500)) huntFlush();
     }
   }
-  function huntFlush() {
+  // Serialize recording operations. Capture each batch at click time so a
+  // delayed DELETE cannot discard samples collected after Clear.
+  let huntQueue = Promise.resolve();
+  let huntRetry = [];
+  function huntRecording(action) {
     const H = S.hunt;
+    const batch = H.buf.splice(0);
     huntFlushedAt = Date.now();
-    const rows = H.buf.splice(0);
-    if (!rows.length) return;
-    api("hunt/samples", { method: "POST", body: { samples: rows } })
-      .then(() => { H.sampleBytes = (H.sampleBytes || 0) + JSON.stringify(rows).length; if (S.tab === "settings") renderHunt(); })
-      .catch(() => { H.buf.unshift(...rows); });
+    huntQueue = huntQueue.then(async () => {
+      const rows = huntRetry.concat(batch);
+      huntRetry = rows;
+      if (action === "clear") {
+        await api("hunt/samples", { method: "DELETE" });
+        huntRetry = [];
+        H.sampleBytes = 0;
+        H.cands = null;
+        H.msg = "Recording cleared.";
+      } else {
+        if (rows.length) {
+          await api("hunt/samples", { method: "POST", body: { samples: rows } });
+          huntRetry = [];
+          H.sampleBytes = (H.sampleBytes || 0) + JSON.stringify(rows).length;
+        }
+        if (action === "analyze") await analyzeSavedSamples();
+      }
+    }).catch((e) => {
+      H.msg = (action === "clear" ? "Could not clear recording. " : "Recording error. ") + e.message;
+    });
+    return huntQueue.then(() => { if (S.tab === "settings") renderHunt(); });
   }
+  function huntFlush() { return huntRecording("save"); }
+  function huntClear() { return huntRecording("clear"); }
 
   function pearson(xs, ys) {
     const n = xs.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
@@ -1180,15 +1203,14 @@
   }
   async function huntAnalyze() {
     S.hunt.msg = "Analyzing…"; renderHunt();
-    huntFlush();
-    try {
-      const rows = await api("hunt/samples");
-      S.hunt.cands = huntRank(rows);
-      S.hunt.msg = S.hunt.cands.length ? "" : rows.length < 200
-        ? "Not enough data yet. Record a drive from a cold start (15+ minutes) and analyze again."
-        : "Nothing behaves like a temperature yet. Record a drive that starts cold, so temps have to climb.";
-    } catch (e) { S.hunt.msg = e.message; }
-    renderHunt();
+    return huntRecording("analyze");
+  }
+  async function analyzeSavedSamples() {
+    const rows = await api("hunt/samples");
+    S.hunt.cands = huntRank(rows);
+    S.hunt.msg = S.hunt.cands.length ? "" : rows.length < 200
+      ? "Not enough data yet. Record a drive from a cold start (15+ minutes) and analyze again."
+      : "Nothing behaves like a temperature yet. Record a drive that starts cold, so temps have to climb.";
   }
   async function huntPin(c, name) {
     S.hunt.pins.push({ name: name || "Oil temp", did: c.did, offset: c.offset, kind: c.kind });
@@ -1263,7 +1285,7 @@
     $("#huntStop")?.addEventListener("click", () => { H.stop = true; });
     $("#huntTrack")?.addEventListener("change", (e) => { H.tracking = e.target.checked; if (!H.tracking) huntFlush(); });
     $("#huntAnalyze").onclick = huntAnalyze;
-    $("#huntClear").onclick = async () => { await api("hunt/samples", { method: "DELETE" }).catch(() => {}); H.sampleBytes = 0; H.cands = null; H.msg = "Recording cleared."; renderHunt(); };
+    $("#huntClear").onclick = huntClear;
     $$("[data-pin]", el).forEach((b) => (b.onclick = () => huntPin(H.cands[+b.dataset.pin], $(`[data-pinname="${b.dataset.pin}"]`, el).value.trim())));
     $$("[data-unpin]", el).forEach((b) => (b.onclick = async () => { H.pins.splice(+b.dataset.unpin, 1); await saveHunt(); renderHunt(); }));
   }
