@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test zimaos/tests/test_obd.js
+
+  zima-bundle:
+    # dist/0bidii-zima.zip: the static server binary for XNAS2, ready to unzip into /DATA/AppData
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools zip
+      - run: ./zimaos/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 0bidii-zima
+          path: dist/0bidii-zima.zip
+
+  laptop-linux:
+    # A static 0bidii binary for Linux (laptop or the Pi car box needs aarch64: build that one on the Pi)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --locked -p zerobidii --target x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 0bidii-linux-x86_64
+          path: target/x86_64-unknown-linux-musl/release/0bidii

@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+description = "Repo chores: regenerate the 0BIDII logos and icons"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+resvg = "0.50.0"
+ttf-parser = "0.25.1"

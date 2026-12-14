@@ -4,16 +4,16 @@
 
 OBD-II app for the 2023 Civic Si + Veepeak OBDCheck BLE. Read-only unless you ask for a service action. It runs on your laptop:
 
-- **Its own app window** (click the icon, or just run `0bidii`): opens right away, no adapter needed, no browser tab. Prefer a tab? `0bidii gauge` (or right-click the icon → Open in browser). Connect or pair from the window. Tach with the red 6.5k+ band, speedo, big digital mph, boost bar with peak, info panels in the dials, extra readings and a 60-second boost/rpm trace. Full screen shows just the cluster; one-click logging
+- **Its own app window** (click the icon, or just run `0bidii`): a separate Chrome/Chromium/Edge/Brave app-mode window when one of those is installed, otherwise a normal browser tab. Opens right away, no adapter needed. Prefer a tab anyway? `0bidii gauge` (or right-click the icon → Open in browser). Connect or pair from the window. Tach with the red 6.5k+ band, speedo, big digital mph, boost bar with peak, info panels in the dials, extra readings and a 60-second boost/rpm trace. Full screen shows just the cluster; one-click logging
 - **Dark and light mode**: the footer button cycles Auto (follows your system), Dark and Light, and remembers your pick
 - **Service**: clear trouble codes, reset modules and send expert requests, behind safety checks (see below)
 - **Pairing mode** built in: on Linux it scans, pairs the Veepeak (sends the PIN for you) and connects straight over Bluetooth. On Mac/Windows it walks you through system pairing, then lets you pick the port. It remembers the adapter and reconnects next time
 - **Terminal dash** with the same cluster layout (`0bidii dash`)
-- **Drive logging** to CSV, plus an automatic summary that flags anything off
+- **Drive logging** to CSV: tiered multi-PID polling (fast values several times a second), a dense record of every wide-open-throttle pull, misfire counters, readiness and the ECU calibration at trip start and end, plus a compact trip summary that flags anything off. How it works: [docs/data-collection.md](docs/data-collection.md)
 - **0BIDII Link**: fuel, range, mileage, oil life, warning lights and battery on your iPhone, HondaLink style (see below)
 - **Claude Desktop connector**, so you can ask Claude *"how are my fuel trims?"* or *"log this drive"* and it reads the car directly
 
-The logo is the outer frame of an OBD-II plug, flipped upside down, filled with **0BIDII**, all flat white vector shapes. Regenerate it with `python3 packaging/icon/make_logo.py`.
+The logo is the outer frame of an OBD-II plug, flipped upside down, filled with **0BIDII**, all flat white vector shapes. Regenerate it with `cargo run -p xtask -- desktop-icon`.
 
 ## 🔒 Safety: reads by default, writes only behind checks
 
@@ -59,15 +59,17 @@ In a terminal:
 
 ## 1. Install (one time)
 
-You need **Python 3.10+**. Mac: python.org installer or `brew install python`. Windows: python.org installer, and **tick "Add python.exe to PATH."**
+0BIDII is one program written in Rust, with the dashboard built in. No Python, no runtime to install.
 
-Open Terminal (Mac) or PowerShell (Windows) in this folder:
+**Fedora:** use the RPM (see [Fedora: RPM package](#fedora-rpm-package)): `./packaging/fedora/build-rpm.sh --install`.
+
+**Anywhere else (Mac, Windows, other Linux):** install Rust from [rustup.rs](https://rustup.rs), then in this folder:
 
 ```bash
-python3 -m venv .venv                # Windows: python -m venv .venv
-source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install .
+cargo install --locked --path crates/zerobidii      # puts 0bidii in ~/.cargo/bin
 ```
+
+For the separate app window you want Chrome, Chromium, Edge or Brave installed (Firefox has no app mode, so with only Firefox it opens as a tab).
 
 **Try it right now, no car needed** (simulated Civic: idle → cruise → boost pull):
 
@@ -144,7 +146,7 @@ Things to ask Claude:
 | `0bidii vin <VIN>` | Decodes a VIN: make, model year, country, check digit |
 | `0bidii logos --create` | Makes `~/0BIDII/logos` and lists the file names it looks for |
 | `0bidii dash` | Civic-style cluster + readings. `--log` records at the same time, `--classic` gives the plain table. Needs a terminal 86+ columns wide (falls back to the table otherwise) |
-| `0bidii log` | Hands-free recording until Ctrl+C (or `--seconds 900`), then a summary |
+| `0bidii log` | Hands-free recording until Ctrl+C (or `--seconds 900`), then a summary; the trip summary lands in `~/0BIDII/trips` |
 | `0bidii summary [file]` | Re-summarize a log (latest by default) |
 | `0bidii codes` | Stored / pending / permanent codes. **Never clears** |
 | `0bidii discover` | Tests the forum Honda PIDs and scans mode 22 IDs (`--start 2600 --end 26FF`) |
@@ -174,7 +176,7 @@ There's **no oil temp**. The 1.5T doesn't have the sensor.
 ### First week plan
 1. **Baseline:** `0bidii log --label stock-baseline` on a normal commute (before springs/wheels).
 2. **Discovery:** engine warm, parked, idling: `0bidii discover`. Then send the JSON to Claude.
-3. Promote whatever checks out into `zerobidii/pids.py` (`confirmed=True`).
+3. Promote whatever checks out in `crates/zerobidii/src/pids.rs` (`confirmed: true`).
 
 ## 0BIDII Link: HondaLink, but yours
 
@@ -217,7 +219,8 @@ Put XNAS2 and your iPhone on Tailscale and open `http://xnas2:8099/?k=<key>` (or
 Car box (Raspberry Pi OS). The Veepeak only talks to one device at a time, so give the box **its own cheap USB ELM327 cable** on a hidden OBD splitter. That keeps the Veepeak free for the laptop and phone, and USB is steadier than Bluetooth anyway:
 
 ```bash
-pip install ./0bidii
+curl https://sh.rustup.rs -sSf | sh            # once: Rust for the Pi
+cargo install --locked --path 0bidii/crates/zerobidii
 0bidii link serve --port /dev/ttyUSB0 --push https://xnas2.<tailnet>.ts.net --push-key <relay key>
 ```
 
@@ -265,22 +268,22 @@ Add `--mock` to try any of it on the demo car (fuel, mileage counter, a check-en
 
 ## Linux: Flatpak version
 
-Everything above works on Linux with plain `pip install .`, but if you'd rather have a sandboxed app with a menu icon, use the Flatpak.
+If you'd rather have a sandboxed app with a menu icon on a non-Fedora distro, use the Flatpak.
 
-### Build and install (one time, about 5 minutes)
+### Build and install (one time, a few minutes)
 
 ```bash
 sudo apt install flatpak flatpak-builder     # Fedora: dnf · Arch: pacman
 ./packaging/flatpak/build.sh
 ```
 
-This pulls the GNOME 50 runtime from Flathub, builds the app with pinned and hash-checked dependencies, installs it for your user, and writes a shareable `0bidii.flatpak` bundle. To put it on another Linux machine: `flatpak install --user 0bidii.flatpak`.
+This vendors the Rust dependencies (so the sandboxed build runs offline), pulls the freedesktop runtime and the Rust SDK extension from Flathub, builds the app, installs it for your user, and writes a shareable `0bidii.flatpak` bundle. To put it on another Linux machine: `flatpak install --user 0bidii.flatpak`.
 
-Open **0BIDII** from your app menu: it opens in its own window (the Flatpak uses the GNOME runtime, which carries GTK and WebKit). Right-click for **Open in browser**, **Demo car** or **Terminal dash**.
+Open **0BIDII** from your app menu: the dash opens in your browser (a sandboxed app can't start the host's Chrome in app mode, so it's a tab; the RPM or `cargo install` gets you the separate window). Right-click for **Open in browser**, **Demo car** or **Terminal dash**.
 
 ### Hook up the Veepeak
 
-The sandbox can't pair devices (there's no `bluetoothctl` inside it), so pair once in your desktop's Bluetooth settings (VEEPEAK, PIN 1234). Then in the 0BIDII window, type the adapter's address as `bt:00:1D:A5:68:98:8B` (shown in your Bluetooth settings) and press **Connect**; 0BIDII remembers it.
+The sandbox can't pair devices (there's no `bluetoothctl` inside it), so pair once in your desktop's Bluetooth settings (VEEPEAK, PIN 1234). Then on the Connect screen, type the adapter's address as `bt:00:1D:A5:68:98:8B` (shown in your Bluetooth settings) and press **Connect**; 0BIDII remembers it.
 
 If the direct connection is refused, fall back to a serial port on the host:
 
@@ -308,35 +311,22 @@ It registers the connector as `flatpak run --command=0bidii io.github.zerobidii.
 | `--device=all` | Open `/dev/rfcomm0` / USB serial. Flatpak has no serial-only permission |
 | `~/0BIDII` | Save logs and discovery reports |
 | `~/.config/Claude` | Only so `claude-setup --write` can add the connector |
-| `--socket=wayland`, `fallback-x11`, `--share=ipc` | Show the app window |
-| `--share=network` | Only for **Open in browser**, so your browser can reach the dash on `127.0.0.1`. The server answers local requests only and the app never contacts the internet |
+| `--share=network` | So your browser can reach the dash on `127.0.0.1`, and for Link's phone sharing. The dash answers local requests only and the app never contacts the internet on its own |
 | `--allow=bluetooth` | Connect to the paired adapter directly over Bluetooth |
 
-Logs still land in `~/0BIDII/logs`, same as the pip install.
+Logs still land in `~/0BIDII/logs`, same as any other install.
 
 ## Fedora: RPM package
 
-Fedora 43–45. Works on any CPU and pulls every dependency (`python3-pyserial`, `python3-rich`, `python3-mcp`) from Fedora's own repos, so nothing gets downloaded from PyPI and `dnf` keeps it updated alongside the rest of your system.
-
-### Install the ready-made RPM (easiest)
-
-```bash
-sudo dnf install ./0bidii-0.10.0-1.noarch.rpm
-```
-
-dnf pulls in `python3-pyserial`, `python3-rich` and `python3-mcp` automatically, plus `python3-qrcode` for Link's phone QR code. Use `dnf`, not `rpm -i`: Fedora 45's rpm refuses unsigned packages on its own, while dnf allows a local file you chose to install.
-
-Rebuild that single file yourself any time with `./packaging/fedora/make-prebuilt-rpm.sh`.
-
-### Or build the Fedora-native package
+Fedora 43–45, x86_64 or aarch64. One native binary, no Python, nothing pulled from PyPI.
 
 ```bash
 ./packaging/fedora/build-rpm.sh --install
 ```
 
-This one uses Fedora's standard Python packaging macros and installs into the system Python, the way official Fedora packages do. Without `--install` it leaves the package in `dist-rpm/`.
+It installs the build tools it needs (`rust`, `cargo`, `rpm-build`), vendors the Rust crates so `rpmbuild` itself runs offline, runs the test suite, and installs the package with dnf. Without `--install` it leaves the RPM in `dist-rpm/`; install that file later with `sudo dnf install ./dist-rpm/0bidii-*.rpm` (use `dnf`, not `rpm -i`: Fedora 45's rpm refuses unsigned packages on its own, while dnf allows a local file you chose to install).
 
-Then open **0BIDII** from your app grid. It opens in its own window, straight into the dashboard; close the window and it's fully shut down. Right-click the icon for **Open in browser**, **Demo car** or **Terminal dash**. The RPM pulls in `gtk4`, `webkitgtk6.0` and `python3-gobject` for the window (all standard on Fedora Workstation).
+Then open **0BIDII** from your app grid, straight into the dashboard. For its own window it uses Chromium, Chrome, Edge or Brave in app mode (`sudo dnf install chromium` if you have none of them); with only Firefox it opens as a tab. Close the window and it shuts down. Right-click the icon for **Open in browser**, **Demo car** or **Terminal dash**.
 
 To remove it: `sudo dnf remove 0bidii`.
 
@@ -344,7 +334,7 @@ To remove it: `sudo dnf remove 0bidii`.
 
 Use **pairing mode** in the 0BIDII window (section 2): Start scan → Pair → Connect. It connects straight over Bluetooth, so there's no `rfcomm bind`, no sudo, and nothing to redo after a reboot.
 
-Only if the direct connection is refused (some Python builds lack Bluetooth sockets; 0BIDII tells you if so), use the old serial-port route:
+Only if the direct connection is refused (0BIDII tells you if so), use the old serial-port route:
 
 ```bash
 sudo dnf install bluez-deprecated      # provides the rfcomm tool
@@ -367,11 +357,14 @@ No firewall or SELinux changes are needed: the browser dash only listens on `127
 - **"didn't answer within…"**: ignition off, wrong port, or the adapter's paired to your phone. Disconnect the phone (Car Scanner) first; it only talks to one device at a time.
 - **"port busy / access denied"**: only one program can hold the adapter. Close `0bidii dash` before asking Claude, or tell Claude to `disconnect` before using the terminal.
 - **"car isn't answering"**: ignition must be ON. Engine running is best.
-- **It opens in a browser tab instead of its own window**: run `0bidii doctor`. It checks Python, the display, PyGObject, GTK 4 and WebKitGTK 6, and tells you exactly what's missing. On Fedora the fix is almost always `sudo dnf install python3-gobject gtk4 webkitgtk6.0`. When this happens, the dash also shows a note at the bottom explaining why, and the reason is saved in `~/0BIDII/window.log`. (Stock Fedora only has Firefox, which has no app mode, so a browser tab is the only fallback.)
+- **It opens in a browser tab instead of its own window**: run `0bidii doctor`. It checks the display and looks for Chrome, Chromium, Edge or Brave (the window is one of those in app mode). On Fedora the fix is `sudo dnf install chromium`. When this happens, the dash also shows a note at the bottom explaining why, and the reason is saved in `~/0BIDII/window.log`. (Stock Fedora only has Firefox, which has no app mode, so a tab is the fallback.)
 - **Values show `—`**: the car didn't answer that request. Normal for unconfirmed forum PIDs.
 - **Slow updates**: classic Bluetooth gets roughly 5–15 readings/s total. Use `--keys rpm,boost_psi,stft_pct` to log fewer things faster.
 - **Battery**: pull the adapter if the car will sit 4+ days.
-- **Fedora: `python3-mcp` not found** (older releases): the RPM won't install without it. Use the plain `pip install --user .` route instead, or build on Fedora 43 or newer.
+
+### Upgrading from the Python version (0.10 and older)
+
+0.11 is a rewrite in Rust with the same features, commands, dashboard and phone app. Your `~/0BIDII` folder (settings, Link key and state, logs, service history, car picture, logos) carries over as is. Remove the old install first (`sudo dnf remove 0bidii`, or `pip uninstall 0bidii`), install the new one, then run `0bidii claude-setup --write` once so Claude Desktop starts the new binary. The window no longer uses GTK/WebKit: it's Chrome/Chromium/Edge/Brave app mode, or a browser tab.
 
 ### Upgrading from 0.8.0 or older
 
@@ -380,9 +373,12 @@ No firewall or SELinux changes are needed: the browser dash only listens on `127
 ## Dev
 
 ```bash
-pip install ".[test]" && pytest     # 68 tests, all against the simulator
-python3 packaging/flatpak/update_deps.py   # re-pin Flatpak deps after changing versions
+cargo test                          # 80+ tests: the simulator, both web servers, the MCP connector
+cargo run -- --mock                 # run from source with the demo car
+cargo run -p xtask -- desktop-icon  # redraw the logo (packaging/icon)
 ```
+
+Layout: [`crates/zerobidii`](crates/zerobidii) is the laptop app (`0bidii`), [`zimaos/server`](zimaos/server) the ZimaOS server (`0bidii-zima`), [`crates/httpd`](crates/httpd) the small HTTP server both use, and [`xtask`](xtask) the icon tools.
 
 ## ZimaOS version (XNAS2)
 
